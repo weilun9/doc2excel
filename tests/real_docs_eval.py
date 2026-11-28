@@ -9,6 +9,7 @@ lines got the right barcode, quantity, unit price and line total.
 
     .venv\\Scripts\\python tests\\real_docs_eval.py            # local OCR
     .venv\\Scripts\\python tests\\real_docs_eval.py --vision   # also the vision model in Settings
+    .venv\\Scripts\\python tests\\real_docs_eval.py --rust     # also the Rust build (rust/target/release)
 """
 from __future__ import annotations
 
@@ -71,7 +72,15 @@ def score(lines_text: list[str], truth: dict) -> dict:
     return res
 
 
+RUST_EXE = ROOT / "rust" / "target" / "release" / "Doc2Excel.exe"
+
+
 def read(path: Path, enhance_on: bool, engine: str) -> list[str]:
+    if engine == "rust":
+        import subprocess
+        args = [str(RUST_EXE), "--ocr-lines", str(path)] + (["--enhance"] if enhance_on else [])
+        out = subprocess.run(args, capture_output=True, check=True, encoding="utf-8").stdout
+        return [ln for ln in out.splitlines() if ln.strip()]
     pages = ocr.load_pages(path)
     if enhance_on:
         pages = ocr.enhance_pages(pages)[0]
@@ -89,6 +98,8 @@ def main():
     want_vision = "--vision" in sys.argv
     config.load()
     engines = ["local"] + (["vision"] if want_vision and llm.vision_ready() else [])
+    if "--rust" in sys.argv:
+        engines.append("rust")
     if want_vision and "vision" not in engines:
         print("(no vision model set up in Settings: local OCR only)")
     cases = sorted(js for d in DIRS if d.is_dir() for js in d.glob("*.json"))

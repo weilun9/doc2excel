@@ -63,7 +63,9 @@ One code base, two products (decided 2026-11-28):
 - **Doc2Excel Pro** (internal): the owner's own tool. Excel, SmartAcc DynaMod
   and the AI ERP. Released from weilun9/doc2excel.
 - **Doc2Excel** (public): for anyone; recognise, review, export to Excel.
-  Released from weilun9/doc2excel-app. Planned later: send results back to the
+  Released from weilun9/doc2excel-app. Built from the Rust port in `rust/`
+  since 1.1.0 (decided 2026-11-29): a smaller, faster exe that serves the same
+  page. Planned later: send results back to the
   phone, e-mail the OCR text. Both are new destinations, not new screens.
 
 Interface fixes go into both. Whether the public edition earns money is open;

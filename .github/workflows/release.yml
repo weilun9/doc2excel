@@ -1,8 +1,8 @@
 # Build Doc2Excel.exe + the installer on Windows and publish them as a GitHub
-# Release v<version>. One code base, two editions (see app/edition.py):
-#   internal = "Doc2Excel Pro", released here (weilun9/doc2excel)
-#   public   = "Doc2Excel", released to weilun9/doc2excel-app; needs the
-#              PUBLIC_RELEASE_TOKEN secret (a token that can create releases there)
+# Release v<version>. Two editions:
+#   internal = "Doc2Excel Pro", Python (app/), released here (weilun9/doc2excel)
+#   public   = "Doc2Excel", Rust (rust/), released to weilun9/doc2excel-app; needs
+#              the PUBLIC_RELEASE_TOKEN secret (a token that can create releases there)
 # Runs when a version tag is pushed (internal only: git tag v1.3.0 && git push
 # --tags) or by hand: Actions tab > release > Run workflow.
 name: release
@@ -75,6 +75,17 @@ jobs:
           }
           Remove-Item Env:\D2X_EDITION
 
+      - name: Rust toolchain and tests (public edition)
+        if: steps.v.outputs.edition == 'public'
+        shell: pwsh
+        working-directory: rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          .etch-pdfium.ps1
+          cargo test --release --locked
+          if ($LASTEXITCODE) { throw "cargo test failed" }
+
       - name: Install NSIS
         shell: pwsh
         run: |
@@ -83,14 +94,26 @@ jobs:
       - name: Build exe + installer
         shell: pwsh
         run: |
-          .\build.ps1 -Version ${{ steps.v.outputs.version }} -Edition ${{ steps.v.outputs.edition }}
+          if ("${{ steps.v.outputs.edition }}" -eq "public") {
+            .\rust\build.ps1 -Version ${{ steps.v.outputs.version }}
+          } else {
+            .\build.ps1 -Version ${{ steps.v.outputs.version }} -Edition internal
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not (Test-Path "dist\Doc2Excel-Setup-${{ steps.v.outputs.version }}.exe")) { throw "installer missing" }
 
       - name: Build check (the exe carries exactly its edition's code)
+        if: steps.v.outputs.edition == 'internal'
         shell: pwsh
         run: |
-          .\.venv\Scripts\python tests\build_check.py ${{ steps.v.outputs.edition }} dist\Doc2Excel.exe
+          .\.venv\Scripts\python tests\build_check.py internal dist\Doc2Excel.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Server test of the built exe (public edition)
+        if: steps.v.outputs.edition == 'public'
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python tests\rust_server_test.py dist\Doc2Excel.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Smoke test (headless run of the built exe)

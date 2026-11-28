@@ -36,11 +36,14 @@ One code base builds two products (`app/edition.py`):
 | | **Doc2Excel Pro** (internal) | **Doc2Excel** (public) |
 |---|---|---|
 | Sends checked documents to | Excel, SmartAcc DynaMod, AI ERP | Excel |
+| Built from | Python (`app/`) | Rust (`rust/`, see [rust/README.md](rust/README.md)) |
 | Released from | this repository | [weilun9/doc2excel-app](https://github.com/weilun9/doc2excel-app) |
 | Installs to / keeps data in | `Programs\Doc2Excel`, `%LOCALAPPDATA%\Doc2Excel` | `Programs\Doc2ExcelApp`, `%LOCALAPPDATA%\Doc2ExcelApp` |
 
 Each edition updates only from its own repository, and the two can be installed
-side by side. The DynaMod and ERP sections below apply to Doc2Excel Pro.
+side by side. Both serve the same page (`app/web`), so interface fixes reach
+both editions. The Python code can still build the public edition
+(`D2X_EDITION=public`) and is the reference the Rust port is tested against. The DynaMod and ERP sections below apply to Doc2Excel Pro.
 Where documents can go is a **destination** (`app/destinations/`); a new one
 (for example "send back to the phone" or "e-mail the OCR text") is a module with
 a `Destination` subclass plus an entry in the edition table.
@@ -205,8 +208,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python run.py                     # run the app from source
 .\.venv\Scripts\python samples\make_samples.py    # generate test documents
 powershell -ExecutionPolicy Bypass -File build.ps1 -Version 1.3.0                   # Doc2Excel Pro
-powershell -ExecutionPolicy Bypass -File build.ps1 -Version 1.0.0 -Edition public   # Doc2Excel
-.\.venv\Scripts\python testsuild_check.py public   # the exe carries exactly its edition's code
+powershell -ExecutionPolicy Bypass -File rust\build.ps1 -Version 1.1.0             # Doc2Excel (Rust)
+.\.venv\Scripts\python tests\build_check.py internal   # the Pro exe carries exactly its edition's code
 ```
 
 From source, `set D2X_EDITION=public` runs the public edition (default: internal).
@@ -231,12 +234,14 @@ app/
   sources.py     watched folder, WIA scanner, LAN address
   config.py      .env settings
   llm.py         OpenAI-compatible client + reachability check
-  web/           desktop UI (index.html, app.js) and phone page (mobile.html)
+  web/           desktop UI (index.html, app.js) and phone page (mobile.html), shared by both builds
+rust/            the public edition in Rust (same page, same routes and security rules)
 samples/         sample invoice/receipt generator
 assets/dynamod/  DynaMod's blank import templates (header only)
 tests/           security_test.py (server/exporter), table_test.py (table building),
                  dynamod_test.py (DynaMod export), destinations_test.py (destinations
-                 and editions), build_check.py (contents of a built exe)
+                 and editions), build_check.py (contents of a built exe),
+                 rust_server_test.py (the Rust exe over HTTP)
 build.ps1        PyInstaller one-file build (+ NSIS installer)
 installer/       doc2excel.nsi: per-user installer, keeps .env on upgrade
 ```

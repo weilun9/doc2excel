@@ -1,0 +1,49 @@
+# Doc2Excel (public edition), Rust build
+
+The public edition of Doc2Excel, ported from the Python code base in `app/`.
+It does the same job (recognise, review, export to Excel), serves the same
+page (`app/web`, embedded at build time) and keeps the same identity
+(`Doc2ExcelApp` folders, credential names, single-instance lock and update
+channel), so an installed Python 1.0.x upgrades in place with its settings,
+keys and documents.
+
+| | Python build (public) | Rust build |
+|---|---|---|
+| `Doc2Excel.exe` | ~127 MB | ~55 MB |
+| Installer | ~120 MB | ~25 MB |
+| First start | unpacks Python first (a few seconds) | immediate |
+
+## Pieces
+
+| File | Role | Python counterpart |
+|---|---|---|
+| `main.rs` | entry point: window, `--process` CLI, `--server-only` | `main.py` |
+| `window.rs` | WebView2 window (wry/tao) + the `window.pywebview.api` bridge | pywebview |
+| `server.rs` | local HTTP server (axum) with the same routes and security rules | `server.py` |
+| `store.rs` | document queue, worker thread, `state.json` (same format) | `store.py` |
+| `ocr.rs` | PP-OCRv4 detection / direction / recognition on ONNX Runtime, vision LLM | `ocr.py` + RapidOCR |
+| `pages.rs` | images (EXIF, multi-page TIFF, HEIC via Windows), PDFs via PDFium | `ocr.py` |
+| `enhance.rs` | page crop + lighting clean-up (imageproc) | `enhance.py`, `layout.py` |
+| `layout.rs`, `structure.rs`, `table.rs` | offline table rules, AI table building | `layout.py`, `structure.py` |
+| `exporter.rs` | formatted `.xlsx` (rust_xlsxwriter) | `exporter.py` |
+| `config.rs`, `keystore.rs` | `.env` settings, keys in Windows Credential Manager | `config.py`, `keystore.py` |
+| `sources.rs`, `updater.rs` | watched folder, WIA scanner, LAN addresses, self-update | `sources.py`, `updater.py` |
+
+The OCR models are RapidOCR's (`models/`, PaddleOCR PP-OCRv4, Apache-2.0) and
+are compiled into the exe, as are ONNX Runtime (static) and `pdfium.dll`
+(unpacked once into `%LOCALAPPDATA%\Doc2ExcelApp\bin`).
+
+## Build and test
+
+Needs Rust (stable, 1.92+) and, for the installer, NSIS.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File rust\fetch-pdfium.ps1     # once: PDFium into rust\vendor
+cd rust; cargo test --release; cd ..                                 # unit tests
+powershell -ExecutionPolicy Bypass -File rust\build.ps1 -Version 1.1.0   # dist\Doc2Excel.exe + installer
+.\.venv\Scripts\python tests\rust_server_test.py dist\Doc2Excel.exe  # security + API, over HTTP
+.\.venv\Scripts\python tests\real_docs_eval.py --rust                # OCR accuracy vs the Python build
+```
+
+`D2X_WEB_DIR=app\web` serves the page from disk while developing;
+`Doc2Excel.exe --server-only` runs without a window.

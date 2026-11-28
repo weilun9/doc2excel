@@ -1,0 +1,59 @@
+[package]
+name = "doc2excel"
+version = "0.0.0"            # the release version comes from D2X_VERSION at build time
+edition = "2021"
+description = "Doc2Excel (public edition): photos and scans of paper documents -> checked Excel workbooks"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "Doc2Excel"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "tiff", "webp", "gif", "ico"] }
+imageproc = { version = "0.27", default-features = false }
+ndarray = "0.17"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-native", "api-24"] }
+pdfium-render = { version = "0.9", default-features = false, features = ["image_latest", "thread_safe", "pdfium_latest"] }
+qrcode = { version = "0.15", default-features = false }
+rand = "0.9"
+arboard = "3"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "blocking"] }
+rust_xlsxwriter = "0.104"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "fs"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+rfd = "0.18"
+tao = "0.38"
+wry = "0.58"
+windows = { version = "0.62", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging", "Win32_System_DataExchange", "Win32_System_Memory",
+  "Win32_System_Ole", "Win32_UI_Shell", "Win32_System_Console", "Win32_Graphics_Imaging",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WinSock", "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+] }
+
+[dev-dependencies]
+calamine = "0.31"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"
+
+[build-dependencies]
+winresource = "0.1"
