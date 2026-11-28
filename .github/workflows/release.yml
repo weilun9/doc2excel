@@ -21,6 +21,10 @@ on:
         type: choice
         options: [internal, public]
         default: internal
+      publish:
+        description: "Publish the release (off = build and test only)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -171,6 +175,7 @@ jobs:
             dist/Doc2Excel.exe
 
       - name: Publish release
+        if: github.ref_type == 'tag' || inputs.publish
         shell: pwsh
         env:
           OWN_TOKEN: ${{ github.token }}
