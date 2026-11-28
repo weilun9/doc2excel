@@ -86,7 +86,7 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
-          .etch-pdfium.ps1
+          .\fetch-pdfium.ps1
           cargo test --release --locked
           if ($LASTEXITCODE) { throw "cargo test failed" }
 
