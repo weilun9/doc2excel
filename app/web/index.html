@@ -149,7 +149,7 @@
     <!-- review -->
     <div id="review" class="review hidden">
       <div class="pane original">
-        <div class="img-wrap" id="imgWrap"><img id="rvImg" alt=""></div>
+        <div class="img-wrap" id="imgWrap"><img id="rvImg" alt="" draggable="false"></div>
         <div class="badge-float hidden" id="rvBadge"><svg class="i"><use href="#i-check"/></svg><span data-i18n="enhancedLong"></span></div>
         <div class="photo-bar" role="toolbar">
           <span id="rvPages" class="pages"></span>
@@ -173,7 +173,6 @@
           <button class="btn ghost small" id="rvSave" data-i18n-title="saveFile"><svg class="i"><use href="#i-down"/></svg><span data-i18n="saveFile"></span></button>
           <button class="btn ghost small" id="rvErp" data-i18n-title="erpSend"><svg class="i"><use href="#i-send"/></svg><span data-i18n="erpSend"></span></button>
         </div>
-        <div class="edit-banner edit-only"><svg class="i"><use href="#i-pen"/></svg><span data-i18n="editBanner"></span></div>
         <div class="warn-banner hidden" id="rvWarnBox"><svg class="i"><use href="#i-alert"/></svg><span id="rvWarn"></span></div>
         <div class="tab-body" id="tabTable">
           <input id="tTitle" class="title-input" readonly>
@@ -202,6 +201,8 @@
           </div>
           <button class="btn edit-only" id="rvUndo"><svg class="i"><use href="#i-undo"/></svg><span data-i18n="undo"></span></button>
           <button class="btn ghost edit-only" id="rvCancel"><svg class="i"><use href="#i-x"/></svg><span data-i18n="cancel"></span></button>
+          <!-- editing note: lives in the action bar so entering edit mode never moves the table -->
+          <span class="edit-note edit-only"><svg class="i"><use href="#i-pen"/></svg><span data-i18n="editBanner" data-i18n-title="editBanner"></span></span>
           <span class="spacer"></span>
           <div class="next-hint" id="rvNext"></div>
           <button class="btn primary big" id="rvConfirm"><svg class="i"><use href="#i-check"/></svg><span id="rvConfirmLabel"></span></button>

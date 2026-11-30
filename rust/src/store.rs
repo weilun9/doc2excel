@@ -339,10 +339,18 @@ impl Store {
             self.set(id, vec![("status", json!("ocr")), ("progress", json!(""))]);
             let mut imgs = pages::load_pages(&path, false, int(d.get("rotate")), false).map_err(|e| format!("Error: {e}"))?;
             let mut steps: Vec<String> = vec![];
-            if pages::should_enhance(&path) {
+            // A vision model gets the cropped photo with its real ink colours;
+            // local OCR gets the full clean-up (crop + lighting).
+            let vision = ocr::choose_engine() == "vision";
+            let enhance_on = pages::should_enhance(&path);
+            if enhance_on {
                 let mut out = vec![];
                 for p in imgs {
-                    let (img, s) = crate::enhance::enhance(p, crate::enhance::OCR_BLACK);
+                    let (img, s) = if vision {
+                        crate::enhance::crop_only(p)
+                    } else {
+                        crate::enhance::enhance(p, crate::enhance::OCR_BLACK)
+                    };
                     for st in s {
                         if !steps.contains(&st) {
                             steps.push(st);
@@ -355,7 +363,7 @@ impl Store {
             let img_ver = int(self.get(id).as_ref().and_then(|d| d.get("img_ver"))) + 1;
             self.set(id, vec![("pages", json!(imgs.len())), ("enhanced", json!(steps)), ("img_ver", json!(img_ver))]);
             self.clear_previews(id); // preview must show the image that was read
-            let (engine, res) = ocr::run(&path, &imgs, |i, n, e| {
+            let (engine, res) = ocr::run(&path, &imgs, vision && enhance_on, |i, n, e| {
                 self.set(id, vec![("progress", json!(format!("{i}/{n}"))), ("engine", json!(e))]);
             })
             .map_err(|e| format!("Error: {e}"))?;

@@ -45,8 +45,6 @@ windows = { version = "0.62", features = [
   "Win32_NetworkManagement_Ndis",
 ] }
 
-[dev-dependencies]
-calamine = "0.31"
 
 [profile.release]
 opt-level = 3

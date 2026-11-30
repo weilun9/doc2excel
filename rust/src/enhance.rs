@@ -289,6 +289,31 @@ fn light(img: &RgbImage, black: f32) -> RgbImage {
     RgbImage::from_raw(img.width(), img.height(), out).unwrap()
 }
 
+/// Page crop only, no lighting clean-up: for a vision model, which reads the
+/// photo better with its real ink colours (blue-pen handwriting vs black print,
+/// faint table lines) than with the background divided out.
+pub fn crop_only(img: RgbImage) -> (RgbImage, Vec<String>) {
+    if img.width().min(img.height()) < 50 {
+        return (img, vec![]);
+    }
+    let (mut img, _) = shrink_to(&img, MAX_SIDE, FilterType::Triangle);
+    let mut steps = vec![];
+    if let Some(c) = crop(&img) {
+        img = c;
+        steps.push("crop".to_string());
+    }
+    (img, steps)
+}
+
+/// The lighting clean-up alone (for a page that was only cropped, when the
+/// vision model fails and local OCR reads it instead).
+pub fn light_only(img: &RgbImage) -> RgbImage {
+    if img.width().min(img.height()) < 50 {
+        return img.clone();
+    }
+    light(img, OCR_BLACK)
+}
+
 /// RGB image -> (enhanced image, steps applied).
 pub fn enhance(img: RgbImage, black: f32) -> (RgbImage, Vec<String>) {
     if img.width().min(img.height()) < 50 {

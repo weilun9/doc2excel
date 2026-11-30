@@ -23,7 +23,7 @@ function applyLang() {
   $$("[data-i18n-aria]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nAria)));
   $("#btnLang").textContent = LANG === "zh" ? "EN" : "中文";
   renderChips();
-  renderMap.last = renderDocs.last = null;
+  resetLists();   // labels and tooltips live in the rows: rebuild them in the new language
   renderAll();
   if (RV.doc) renderReview();
 }
@@ -166,6 +166,9 @@ function renderChips() {
   $("#chipOcr").textContent = STATE.ocr_engine === "vision" ? t("engVision") : t("engLocal");
 }
 
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
+
 // ---------------- the line map ----------------
 // Line ink and label colour per destination (label colours are lighter for the ink bar).
 const BRANCH = { excel: ["#1f8a4c", "#7fd3a0"], dynamod: ["#e9a300", "#ffd166"], erp: ["#2457c5", "#9db8ff"], other: ["#f7f5ef", "#f7f5ef"] };
@@ -187,20 +190,44 @@ function renderMap() {
   const hot = n("review") ? "review" : null;
   // Branches leave the line after "Confirmed", one per destination this edition ships.
   const dests = STATE.destinations || [{ id: "excel" }];
-  const offs = { 1: [0], 2: [-1, 1], 3: [-1, 0, 1] }[dests.length] || dests.map((_, i) => i - (dests.length - 1) / 2);
-  const paths = [], labels = [];
-  dests.forEach((d, i) => {
-    const y = 9 + offs[i] * 15, ink = BRANCH[d.id] || BRANCH.other;
-    paths.push(offs[i] ? `<path d="M2 9 L17 ${y} H54" stroke="${ink[0]}" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`
-                       : `<path d="M2 9 H54" stroke="${ink[0]}" stroke-width="5" stroke-linecap="round"/>`);
-    const c = docs.filter((x) => delivered(x, d.id)).length, key = "d:" + d.id;
-    labels.push(`<button class="br${FILTER === key ? " sel" : ""}" data-st="${key}" style="top:${y - 9}px;color:${ink[1]}" title="${esc(t("filterHint"))}">${esc(destName(d.id))}${c ? " · " + c : ""}</button>`);
-  });
-  const html = `<div class="stations">${stations.map(([k, label, c]) =>
-    `<button class="station${k === hot ? " hot" : ""}${k === "errors" ? " err" : ""}${FILTER === k && k ? " sel" : ""}" data-st="${k}" title="${esc(t("filterHint"))}">
-      <span class="ring"></span><span class="lab">${esc(label)} <span class="n">${c}</span></span></button>`).join("")}</div>
-    <div class="branches"><svg width="60" height="56" viewBox="0 -16 60 56" aria-hidden="true">${paths.join("")}</svg>${labels.join("")}</div>`;
-  if (html !== renderMap.last) { $("#map").innerHTML = html; renderMap.last = html; }
+  // Rebuild only when the stations or branches change; counts are updated in place,
+  // so polling never restarts an animation or eats a click.
+  const sig = stations.map((x) => x[0] + ":" + x[1]).join("|") + "::" + dests.map((d) => d.id).join(",");
+  if (sig !== renderMap.sig) {
+    const offs = { 1: [0], 2: [-1, 1], 3: [-1, 0, 1] }[dests.length] || dests.map((_, i) => i - (dests.length - 1) / 2);
+    const paths = [], labels = [];
+    dests.forEach((d, i) => {
+      const y = 9 + offs[i] * 15, ink = BRANCH[d.id] || BRANCH.other;
+      paths.push(offs[i] ? `<path d="M2 9 L17 ${y} H54" stroke="${ink[0]}" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`
+                         : `<path d="M2 9 H54" stroke="${ink[0]}" stroke-width="5" stroke-linecap="round"/>`);
+      labels.push(`<button class="br" data-st="d:${esc(d.id)}" style="top:${y - 9}px;color:${ink[1]}" title="${esc(t("filterHint"))}"></button>`);
+    });
+    $("#map").innerHTML = `<div class="stations">${stations.map(([k, label]) =>
+      `<button class="station" data-st="${k}" title="${esc(t("filterHint"))}">
+        <span class="ring"></span><span class="lab">${esc(label)} <span class="n"></span></span></button>`).join("")}</div>
+      <div class="branches"><svg width="60" height="56" viewBox="0 -16 60 56" aria-hidden="true">${paths.join("")}</svg>${labels.join("")}</div>`;
+    renderMap.sig = sig;
+  }
+  for (const [k, , c] of stations) {
+    const btn = $(`#map .station[data-st="${k}"]`);
+    if (!btn) continue;
+    btn.classList.toggle("hot", k === hot);
+    btn.classList.toggle("err", k === "errors");
+    btn.classList.toggle("sel", !!k && FILTER === k);
+    const num = btn.querySelector(".n"), next = String(c);
+    if (num.textContent !== next) {
+      const first = num.textContent === "";
+      num.textContent = next;
+      if (!first) { num.classList.remove("tick"); void num.offsetWidth; num.classList.add("tick"); }
+    }
+  }
+  for (const d of dests) {
+    const key = "d:" + d.id, br = $(`#map .br[data-st="${key}"]`);
+    if (!br) continue;
+    const c = docs.filter((x) => delivered(x, d.id)).length;
+    br.classList.toggle("sel", FILTER === key);
+    setText(br, destName(d.id) + (c ? " · " + c : ""));
+  }
 }
 $("#map").addEventListener("click", (e) => {
   const b = e.target.closest("[data-st]");
@@ -211,7 +238,6 @@ function setFilter(st) {
   FILTER = st;
   $("#filterChip").classList.toggle("hidden", !st);
   $("#filterName").textContent = !st ? "" : st.startsWith("d:") ? destName(st.slice(2)) : t("st" + st[0].toUpperCase() + st.slice(1));
-  renderMap.last = renderDocs.last = null;
   renderAll();
 }
 $("#filterChip").onclick = () => setFilter("");
@@ -232,30 +258,64 @@ function docMeta(d) {
   if (d.confirmed) parts.splice(1, 0, t("confirmed"));
   return { cls: d.warning ? "warn" : "", text: parts.filter(Boolean).join(" · ") };
 }
-function erpTag(d) {
-  if (!d.erp_state || d.erp_state === "sent" || d.erp_state === "already") {
-    return d.erp_state ? `<span class="erp-tag" title="${esc(d.erp_message || "")}">${esc(t("erp_" + d.erp_state))}</span>` : "";
-  }
-  return `<span class="erp-tag ${d.erp_state === "failed" ? "failed" : ""}" title="${esc(d.erp_message || "")}">${esc(t("erp_" + d.erp_state))}</span>`;
+// One row element per document, kept between polls and patched in place: the
+// busy spinner keeps turning, focus and hover stay put, and clicks are never lost.
+const docRows = new Map();
+function resetLists() {
+  renderMap.sig = null;
+  for (const row of docRows.values()) row.remove();
+  docRows.clear();
+}
+function createDocRow(id) {
+  const row = document.createElement("div");
+  row.className = "doc";
+  row.dataset.id = id;
+  row.setAttribute("role", "option");
+  row.tabIndex = 0;
+  row.innerHTML = `<input type="checkbox" class="sel" tabindex="-1" aria-label="${esc(t("selectOne"))}">
+    <i class="mk"></i>
+    <div class="doc-main"><div class="doc-title"></div><div class="doc-meta"></div></div>
+    <div class="doc-side"><span class="amt"></span><span class="erp-tag"></span></div>
+    <button class="del" data-act="del" tabindex="-1" title="${esc(t("del"))}">${ico("trash")}</button>`;
+  return row;
+}
+function patchDocRow(row, d) {
+  const open = !!(RV.doc && RV.doc.id === d.id);
+  row.classList.toggle("open", open);
+  row.setAttribute("aria-selected", String(open));
+  const cb = row.querySelector(".sel");
+  cb.checked = selected.has(d.id);
+  cb.disabled = d.status !== "ready";
+  setClass(row.querySelector(".mk"), ("mk " + docMarker(d)).trim());   // same class = the spinner keeps turning
+  setText(row.querySelector(".doc-title"), d.status === "ready" || d.confirmed ? (d.title || d.name) : d.name);
+  const m = docMeta(d), meta = row.querySelector(".doc-meta");
+  setClass(meta, ("doc-meta " + m.cls).trim());
+  setText(meta, m.text);
+  const amt = row.querySelector(".amt");
+  setText(amt, d.total || "");
+  amt.classList.toggle("hidden", !d.total);
+  const erp = row.querySelector(".erp-tag");
+  setText(erp, d.erp_state ? t("erp_" + d.erp_state) : "");
+  erp.classList.toggle("failed", d.erp_state === "failed");
+  erp.classList.toggle("hidden", !d.erp_state);
+  if (d.erp_message) erp.title = d.erp_message; else erp.removeAttribute("title");
 }
 function renderDocs() {
   const all = STATE.docs || [];
   for (const id of [...selected]) if (!all.some((d) => d.id === id && d.status === "ready")) selected.delete(id);
   const docs = FILTER.startsWith("d:") ? all.filter((d) => delivered(d, FILTER.slice(2)))
     : FILTER ? all.filter((d) => stationOf(d) === FILTER) : all;
-  const html = docs.map((d) => {
-    const m = docMeta(d);
-    const title = d.status === "ready" || d.confirmed ? (d.title || d.name) : d.name;
-    return `<div class="doc${RV.doc && RV.doc.id === d.id ? " open" : ""}" data-id="${d.id}" role="option" aria-selected="${RV.doc && RV.doc.id === d.id}">
-      <input type="checkbox" class="sel" ${selected.has(d.id) ? "checked" : ""} ${d.status !== "ready" ? "disabled" : ""} aria-label="${esc(t("selectOne"))}">
-      <i class="mk ${docMarker(d)}"></i>
-      <div class="doc-main"><div class="doc-title">${esc(title)}</div><div class="doc-meta ${m.cls}">${esc(m.text)}</div></div>
-      <div class="doc-side">${d.total ? `<span class="amt">${esc(d.total)}</span>` : ""}${erpTag(d)}</div>
-      <button class="del" data-act="del" title="${esc(t("del"))}">${ico("trash")}</button>
-    </div>`;
-  }).join("");
-  // Only touch the DOM when something changed, so polling never eats a click.
-  if (html !== renderDocs.last) { $("#docList").innerHTML = html; renderDocs.last = html; }
+  const list = $("#docList");
+  const shown = new Set(docs.map((d) => d.id));
+  for (const [id, row] of docRows) if (!shown.has(id)) { row.remove(); docRows.delete(id); }
+  let cursor = list.firstElementChild;
+  for (const d of docs) {
+    let row = docRows.get(d.id);
+    if (!row) { row = createDocRow(d.id); docRows.set(d.id, row); }
+    patchDocRow(row, d);
+    if (row !== cursor) list.insertBefore(row, cursor);
+    else cursor = cursor.nextElementSibling;
+  }
   const ready = all.filter((d) => d.status === "ready");
   $("#selAll").checked = ready.length > 0 && ready.every((d) => selected.has(d.id));
   $("#selAll").disabled = !ready.length;
@@ -300,9 +360,24 @@ $("#docList").addEventListener("click", async (e) => {
   } else toast(t("stillReading"));
 });
 
+$("#docList").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".doc");
+  if (!row || e.target !== row) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    (e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling)?.focus();
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    row.click();
+  } else if (e.key === " ") {
+    e.preventDefault();
+    const cb = row.querySelector(".sel");
+    if (!cb.disabled) cb.click();
+  }
+});
+
 $("#selAll").addEventListener("change", (e) => {
   for (const d of STATE.docs) if (d.status === "ready") e.target.checked ? selected.add(d.id) : selected.delete(d.id);
-  renderDocs.last = null;
   renderDocs();
 });
 
@@ -514,7 +589,11 @@ async function openReview(id, keepPage) {
     RV.draft = clone(doc.table || { title: "", fields: [], columns: ["Text"], rows: [] });
     RV.undo = [];
     RV.editing = false;
-    if (!keepPage || !sameDoc) { RV.page = 0; RV.zoom = 1; }
+    if (!keepPage || !sameDoc) {
+      RV.page = 0; RV.zoom = 1;
+      // a new bill starts at its top-left corner, on both sides
+      for (const el of [$("#imgWrap"), $("#tabTable"), $("#tabText")]) el.scrollTo(0, 0);
+    }
     renderReview();
   } finally {
     RV.loading = false;
@@ -539,7 +618,7 @@ function renderReview() {
   $("#rvPages").innerHTML = n > 1 ? Array.from({ length: n }, (_, i) => `<button class="${i === RV.page ? "active" : ""}" data-p="${i}">${i + 1}</button>`).join("") : "";
   // v= changes when the page image changes (rotation / re-read), so the browser reloads it
   const src = keyed(`/api/doc/${d.id}/page/${RV.page}.jpg?v=${d.img_ver || 0}-${d.rotate || 0}`);
-  if ($("#rvImg").getAttribute("src") !== src) $("#rvImg").src = src;
+  if ($("#rvImg").getAttribute("src") !== src) { $("#rvImg").classList.add("loading"); $("#rvImg").src = src; }
   applyZoom();
   $("#ocrText").textContent = d.text || "";
   $("#review").classList.toggle("editing", RV.editing);
@@ -674,6 +753,20 @@ $("#addRow").onclick = () => { snapshot(); RV.draft.rows.push(RV.draft.columns.m
 $("#addCol").onclick = () => { snapshot(); RV.draft.columns.push(t("newColumn")); RV.draft.rows.forEach((r) => r.push("")); renderGrids(); };
 
 $("#rvEdit").onclick = () => { RV.editing = true; renderReview(); $("#tTitle").focus(); };
+// Double-click any value to start editing right there.
+$("#tabTable").addEventListener("dblclick", (e) => {
+  if (RV.editing || !RV.doc || isBusy(RV.doc) || RV.doc.status !== "ready") return;
+  const el = e.target.closest("input");
+  if (!el) return;
+  const sel = el.id === "tTitle" ? "#tTitle"
+    : el.dataset.f !== undefined ? `#fieldsGrid input[data-f="${el.dataset.f}"][data-k="${el.dataset.k}"]`
+    : el.dataset.col !== undefined ? `#itemsGrid input[data-col="${el.dataset.col}"]`
+    : el.dataset.r !== undefined ? `#itemsGrid input[data-r="${el.dataset.r}"][data-c="${el.dataset.c}"]` : null;
+  RV.editing = true;
+  renderReview();
+  const target = sel && $(sel);
+  if (target) { target.focus(); target.select(); }
+});
 $("#rvUndo").onclick = () => { if (RV.undo.length) { RV.draft = RV.undo.pop(); lastEdited = null; renderReview(); } };
 $("#rvCancel").onclick = () => { RV.draft = clone(RV.doc.table || RV.draft); RV.undo = []; RV.editing = false; renderReview(); };
 // Confirm (saving any edits), then open the next bill waiting for review.
@@ -781,11 +874,66 @@ $("#rotRight").onclick = () => rotateDoc(90);
 })();
 
 function applyZoom() {
+  const wrap = $("#imgWrap");
   $("#rvImg").style.width = RV.zoom * 100 + "%";
   $("#zoomLevel").textContent = Math.round(RV.zoom * 100) + "%";
+  wrap.classList.toggle("can-pan", wrap.scrollWidth > wrap.clientWidth || wrap.scrollHeight > wrap.clientHeight);
 }
-$("#zoomIn").onclick = () => { RV.zoom = Math.min(4, RV.zoom * 1.25); applyZoom(); };
-$("#zoomOut").onclick = () => { RV.zoom = Math.max(0.3, RV.zoom / 1.25); applyZoom(); };
+// Zoom so the point under (ax, ay) - pixels inside the photo pane, default its
+// centre - stays where it is.
+function setZoom(z, ax, ay) {
+  const wrap = $("#imgWrap"), prev = RV.zoom;
+  const next = Math.min(4, Math.max(0.3, z));
+  if (Math.abs(next - prev) < 1e-4) return;
+  const cx = ax ?? wrap.clientWidth / 2, cy = ay ?? wrap.clientHeight / 2;
+  const left = (wrap.scrollLeft + cx) * (next / prev) - cx, top = (wrap.scrollTop + cy) * (next / prev) - cy;
+  RV.zoom = next;
+  applyZoom();
+  wrap.scrollLeft = left;
+  wrap.scrollTop = top;
+}
+$("#zoomIn").onclick = () => setZoom(RV.zoom * 1.25);
+$("#zoomOut").onclick = () => setZoom(RV.zoom / 1.25);
+(() => {
+  const wrap = $("#imgWrap"), img = $("#rvImg");
+  const at = (e) => { const r = wrap.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  // Ctrl + wheel zooms at the pointer; the plain wheel still scrolls a long receipt.
+  wrap.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    setZoom(RV.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), ...at(e));
+  }, { passive: false });
+  // Double-click: 100% <-> 180% at the pointer.
+  img.addEventListener("dblclick", (e) => setZoom(Math.abs(RV.zoom - 1) < 0.05 ? 1.8 : 1, ...at(e)));
+  // Drag with the left button to move a zoomed photo (not on the scrollbars).
+  let pan = null;
+  wrap.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !wrap.classList.contains("can-pan")) return;
+    const [x, y] = at(e);
+    if (x >= wrap.clientWidth || y >= wrap.clientHeight) return;   // on a scrollbar
+    pan = { id: e.pointerId, x: e.clientX, y: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop, moved: false };
+    wrap.setPointerCapture(e.pointerId);
+  });
+  wrap.addEventListener("pointermove", (e) => {
+    if (!pan || e.pointerId !== pan.id) return;
+    const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+    if (!pan.moved && Math.abs(dx) + Math.abs(dy) < 3) return;   // a click, not a drag
+    pan.moved = true;
+    wrap.classList.add("panning");
+    wrap.scrollLeft = pan.sl - dx;
+    wrap.scrollTop = pan.st - dy;
+  });
+  const end = (e) => {
+    if (!pan || e.pointerId !== pan.id) return;
+    pan = null;
+    wrap.classList.remove("panning");
+  };
+  wrap.addEventListener("pointerup", end);
+  wrap.addEventListener("pointercancel", end);
+  new ResizeObserver(() => applyZoom()).observe(wrap);
+  img.addEventListener("load", () => { img.classList.remove("loading"); applyZoom(); });
+  img.addEventListener("error", () => img.classList.remove("loading"));
+})();
 
 // ---- copy / save: OCR text tab -> plain text; table tab -> spreadsheet text ----
 const activeTab = () => document.querySelector(".tab.active")?.dataset.tab || "table";

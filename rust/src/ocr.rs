@@ -599,18 +599,24 @@ pub fn vision_page(img: &RgbImage) -> Result<(Vec<Vec<String>>, Table), llm::Llm
         .encode_image(&img)
         .map_err(|e| llm::LlmError(e.to_string()))?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(buf.into_inner());
-    let content = llm::chat(
-        &config::get("VISION_BASE_URL"),
-        &config::get("VISION_API_KEY"),
-        &config::get("VISION_MODEL"),
-        json!([{"role": "user", "content": [
-            {"type": "text", "text": vision_prompt()},
-            {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}},
-        ]}]),
-        false,
-        240,
-        8000,
-    )?;
+    let (base, key, model) = (config::get("VISION_BASE_URL"), config::get("VISION_API_KEY"), config::get("VISION_MODEL"));
+    let content = if llm::is_gemini_native(&base) {
+        // Gemini's own API: high image resolution and a strict JSON schema.
+        llm::gemini_interaction(&base, &key, &model, &vision_prompt(), &b64, vision_schema(), 240, 8000)?
+    } else {
+        llm::chat(
+            &base,
+            &key,
+            &model,
+            json!([{"role": "user", "content": [
+                {"type": "text", "text": vision_prompt()},
+                {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}},
+            ]}]),
+            true,
+            240,
+            8000,
+        )?
+    };
     let data = structure::extract_json(&content).map_err(|e| llm::LlmError(format!("vision reply was not JSON: {e}")))?;
     let mut rows = vec![];
     if let Some(lines) = data.get("lines").and_then(|l| l.as_array()) {
@@ -623,6 +629,27 @@ pub fn vision_page(img: &RgbImage) -> Result<(Vec<Vec<String>>, Table), llm::Llm
         }
     }
     Ok((rows, normalize(&data)))
+}
+
+/// The shape vision_prompt() asks for, as a JSON schema (Gemini enforces it).
+fn vision_schema() -> serde_json::Value {
+    let strings = json!({"type": "array", "items": {"type": "string"}});
+    json!({
+        "type": "object",
+        "properties": {
+            "lines": strings,
+            "doc_type": {"type": "string"},
+            "title": {"type": "string"},
+            "fields": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}, "value": {"type": "string"}},
+                "required": ["key", "value"],
+            }},
+            "columns": strings,
+            "rows": {"type": "array", "items": strings},
+        },
+        "required": ["lines", "doc_type", "title", "fields", "columns", "rows"],
+    })
 }
 
 pub fn choose_engine() -> &'static str {
@@ -652,7 +679,14 @@ pub fn rows_to_text(pages: &[Vec<Vec<String>>]) -> String {
 }
 
 /// OCR a document. `progress(page, pages, engine)` is called per page.
-pub fn run(path: &Path, imgs: &[RgbImage], mut progress: impl FnMut(usize, usize, &str)) -> Result<(String, OcrResult), String> {
+/// `light_on_fallback`: the pages were only cropped for the vision model; if
+/// it fails, local OCR gets the lighting clean-up it would normally have had.
+pub fn run(
+    path: &Path,
+    imgs: &[RgbImage],
+    light_on_fallback: bool,
+    mut progress: impl FnMut(usize, usize, &str),
+) -> Result<(String, OcrResult), String> {
     if pages::is_pdf(path) {
         if let Some((rows, boxes)) = pages::pdf_text(path).map_err(|e| e.to_string())? {
             let text = rows_to_text(&rows);
@@ -678,7 +712,7 @@ pub fn run(path: &Path, imgs: &[RgbImage], mut progress: impl FnMut(usize, usize
                 Err(_) => engine = "rapidocr", // fall back for this and the remaining pages
             }
         }
-        let (rows, items) = rapid_page(img)?;
+        let (rows, items) = if light_on_fallback { rapid_page(&enhance::light_only(img))? } else { rapid_page(img)? };
         out_pages.push(rows);
         boxes.push(items);
         tables.push(None);
