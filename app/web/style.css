@@ -208,6 +208,9 @@ select:hover { background-color: var(--surface-hover); }
 }
 .picker em.off:hover { filter: brightness(0.95); }
 .top select { width: 138px; height: 30px; font-size: 12px; text-overflow: ellipsis; padding: 3px 26px 3px 9px; }
+/* the header is light glass: its plain buttons use dark text */
+.top .btn.on-ink { color: var(--text); }
+@media (hover: hover) and (pointer: fine) { .top .btn.on-ink:hover:not(:disabled) { background: rgba(0, 0, 0, .055); } }
 #btnLang { font-size: 12.5px; }
 #btnSettings { font-size: 12.5px; padding: 6px 10px; }
 
