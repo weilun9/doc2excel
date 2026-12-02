@@ -197,5 +197,74 @@ check("a failing local OCR does not block the vision read",
       res["engine"] == "vision" and calls[0][-1]["content"][0]["text"] == ocr.VISION_TABLE_PROMPT)
 ocr.rapid_page, ocr.choose_engine = real_rapid, real_engine
 
+# ---------- a busy service (HTTP 503/429) is tried once more ----------
+import email.message  # noqa: E402
+import importlib  # noqa: E402
+import io  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
+llm = importlib.reload(llm)  # the real chat() again (replaced by fakes above)
+waits: list[float] = []
+llm._sleep = waits.append
+
+
+class FakeResp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def http_error(code, retry_after=None):
+    h = email.message.Message()
+    if retry_after is not None:
+        h["Retry-After"] = retry_after
+    return urllib.error.HTTPError("https://x/chat/completions", code, "err", h, io.BytesIO(b'{"error":"busy"}'))
+
+
+def urlopen_seq(*replies):
+    seq = list(replies)
+
+    def fake(req, timeout=None, context=None):
+        r = seq.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return FakeResp(json.dumps({"choices": [{"message": {"content": r}}]}).encode())
+    fake.left = seq
+    return fake
+
+
+real_urlopen = urllib.request.urlopen
+urllib.request.urlopen = urlopen_seq(http_error(503), "ok")
+check("503 then success -> answer after one retry", llm.chat("https://x", "k", "m", []) == "ok" and waits == [2.0], waits)
+
+waits.clear()
+urllib.request.urlopen = urlopen_seq(http_error(429, "3"), "ok")
+check("Retry-After is honoured", llm.chat("https://x", "k", "m", []) == "ok" and waits == [3.0], waits)
+
+waits.clear()
+urllib.request.urlopen = urlopen_seq(http_error(503, "600"), "ok")
+llm.chat("https://x", "k", "m", [])
+check("Retry-After is capped", waits == [llm.RETRY_WAIT_MAX], waits)
+
+waits.clear()
+urllib.request.urlopen = f = urlopen_seq(http_error(503), http_error(503), "never")
+try:
+    llm.chat("https://x", "k", "m", [])
+    check("two 503s -> LLMError (only one retry)", False)
+except llm.LLMError as e:
+    check("two 503s -> LLMError (only one retry)", "HTTP 503" in str(e) and f.left == ["never"] and len(waits) == 1, e)
+
+waits.clear()
+urllib.request.urlopen = f = urlopen_seq(http_error(401), "never")
+try:
+    llm.chat("https://x", "k", "m", [])
+    check("401 is not retried", False)
+except llm.LLMError:
+    check("401 is not retried", waits == [] and f.left == ["never"], waits)
+urllib.request.urlopen = real_urlopen
+
 print("\nALL PASSED" if not FAILS else f"\n{FAILS} FAILED")
 sys.exit(1 if FAILS else 0)

@@ -50,6 +50,50 @@ impl std::fmt::Display for LlmError {
 }
 impl std::error::Error for LlmError {}
 
+/// Busy or briefly failing services (Gemini answers 503 "high demand" often):
+/// the call is tried once more after a short wait instead of failing the page.
+const RETRY_WAIT: Duration = Duration::from_secs(2);
+const RETRY_WAIT_MAX: Duration = Duration::from_secs(10);
+
+/// How long to wait before trying again, or None when the error is final.
+fn retry_wait(status: u16, retry_after: Option<&str>) -> Option<Duration> {
+    if !matches!(status, 429 | 500 | 502 | 503 | 504) {
+        return None;
+    }
+    let wait = retry_after
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .map(Duration::from_secs_f64)
+        .unwrap_or(RETRY_WAIT); // missing, or an HTTP date: not worth parsing for one retry
+    Some(wait.min(RETRY_WAIT_MAX))
+}
+
+/// Runs `send` (status, body, Retry-After), and once more after a busy reply.
+fn with_retry(
+    mut send: impl FnMut() -> Result<(u16, String, Option<String>), LlmError>,
+    sleep: impl Fn(Duration),
+) -> Result<(u16, String), LlmError> {
+    let (status, text, retry_after) = send()?;
+    match retry_wait(status, retry_after.as_deref()) {
+        Some(wait) => {
+            sleep(wait);
+            send().map(|(s, t, _)| (s, t))
+        }
+        None => Ok((status, text)),
+    }
+}
+
+fn read_reply(resp: reqwest::blocking::Response) -> Result<(u16, String, Option<String>), LlmError> {
+    let status = resp.status().as_u16();
+    let retry_after = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let text = resp.text().map_err(|e| LlmError(format!("Network error: {e}")))?;
+    Ok((status, text, retry_after))
+}
+
 /// HTTPS client for every outgoing request. native-tls uses Windows' own
 /// certificate checks (SChannel), which fetch missing root certificates the
 /// way browsers do. Certificates are always verified.
@@ -97,26 +141,30 @@ pub fn chat(
         // "low" is accepted by every one of them ("minimal" is refused by some).
         body["reasoning_effort"] = json!("low");
     }
-    let send = |body: &Value| -> Result<(reqwest::StatusCode, String), LlmError> {
-        let resp = http_client(Duration::from_secs(timeout_s))
-            .post(&url)
-            .bearer_auth(api_key)
-            .json(body)
-            .send()
-            .map_err(|e| LlmError(format!("Network error: {e}")))?;
-        let status = resp.status();
-        Ok((status, resp.text().map_err(|e| LlmError(format!("Network error: {e}")))?))
+    let send = |body: &Value| -> Result<(u16, String), LlmError> {
+        with_retry(
+            || {
+                let resp = http_client(Duration::from_secs(timeout_s))
+                    .post(&url)
+                    .bearer_auth(api_key)
+                    .json(body)
+                    .send()
+                    .map_err(|e| LlmError(format!("Network error: {e}")))?;
+                read_reply(resp)
+            },
+            std::thread::sleep,
+        )
     };
     let (mut status, mut text) = send(&body)?;
-    if status.as_u16() == 400 && json_mode {
+    if status == 400 && json_mode {
         // Some OpenAI-compatible services (and some vision models) refuse
         // response_format: ask again without it; the prompt still asks for JSON.
         body.as_object_mut().unwrap().remove("response_format");
         (status, text) = send(&body)?;
     }
-    if !status.is_success() {
+    if !(200..300).contains(&status) {
         let detail: String = text.chars().take(300).collect();
-        return Err(LlmError(format!("HTTP {}: {detail}", status.as_u16())));
+        return Err(LlmError(format!("HTTP {status}: {detail}")));
     }
     let data: Value = serde_json::from_str(&text)
         .map_err(|_| LlmError(format!("Unexpected response: {}", text.chars().take(300).collect::<String>())))?;
@@ -152,17 +200,21 @@ pub fn gemini_interaction(
         "generation_config": {"max_output_tokens": max_tokens, "thinking_level": "low"},
         "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
     });
-    let resp = http_client(Duration::from_secs(timeout_s))
-        .post(&url)
-        .header("x-goog-api-key", api_key)
-        .json(&body)
-        .send()
-        .map_err(|e| LlmError(format!("Network error: {e}")))?;
-    let status = resp.status();
-    let text = resp.text().map_err(|e| LlmError(format!("Network error: {e}")))?;
-    if !status.is_success() {
+    let (status, text) = with_retry(
+        || {
+            let resp = http_client(Duration::from_secs(timeout_s))
+                .post(&url)
+                .header("x-goog-api-key", api_key)
+                .json(&body)
+                .send()
+                .map_err(|e| LlmError(format!("Network error: {e}")))?;
+            read_reply(resp)
+        },
+        std::thread::sleep,
+    )?;
+    if !(200..300).contains(&status) {
         let detail: String = text.chars().take(300).collect();
-        return Err(LlmError(format!("HTTP {}: {detail}", status.as_u16())));
+        return Err(LlmError(format!("HTTP {status}: {detail}")));
     }
     let data: Value = serde_json::from_str(&text)
         .map_err(|_| LlmError(format!("Unexpected response: {}", text.chars().take(300).collect::<String>())))?;
@@ -198,6 +250,31 @@ fn interaction_text(data: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn busy_replies_are_retried_once() {
+        use std::cell::RefCell;
+        assert_eq!(retry_wait(503, None), Some(RETRY_WAIT));
+        assert_eq!(retry_wait(429, Some("3")), Some(Duration::from_secs(3)));
+        assert_eq!(retry_wait(503, Some("600")), Some(RETRY_WAIT_MAX));
+        assert_eq!(retry_wait(503, Some("Wed, 21 Oct 2026 07:28:00 GMT")), Some(RETRY_WAIT));
+        assert_eq!(retry_wait(400, None), None);
+        assert_eq!(retry_wait(401, None), None);
+
+        let run = |replies: Vec<u16>| {
+            let left = RefCell::new(replies);
+            let waits = RefCell::new(Vec::new());
+            let out = with_retry(
+                || Ok((left.borrow_mut().remove(0), String::new(), None)),
+                |d| waits.borrow_mut().push(d),
+            );
+            (out.unwrap().0, left.into_inner().len(), waits.into_inner().len())
+        };
+        assert_eq!(run(vec![503, 200]), (200, 0, 1));
+        assert_eq!(run(vec![503, 503, 200]), (503, 1, 1)); // only one retry
+        assert_eq!(run(vec![401, 200]), (401, 1, 0)); // a final error is not retried
+        assert_eq!(run(vec![200, 200]), (200, 1, 0));
+    }
+
     use super::*;
 
     #[test]

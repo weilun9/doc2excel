@@ -53,6 +53,25 @@ class LLMError(RuntimeError):
     pass
 
 
+# Busy or briefly failing services (Gemini answers 503 "high demand" often):
+# the call is tried once more after a short wait instead of failing the page.
+RETRY_STATUS = {429, 500, 502, 503, 504}
+RETRY_WAIT = 2.0       # seconds, when the reply has no usable Retry-After
+RETRY_WAIT_MAX = 10.0  # never wait longer than this for one retry
+_sleep = time.sleep    # replaced in tests
+
+
+def retry_wait(status: int, retry_after: str | None = None) -> float | None:
+    """Seconds to wait before trying again, or None when the error is final."""
+    if status not in RETRY_STATUS:
+        return None
+    try:
+        wait = float(retry_after) if retry_after else RETRY_WAIT
+    except ValueError:  # an HTTP date: not worth parsing for one retry
+        wait = RETRY_WAIT
+    return min(max(wait, 0.0), RETRY_WAIT_MAX)
+
+
 def chat(base_url: str, api_key: str, model: str, messages: list, *,
          json_mode: bool = False, timeout: float = 120.0, max_tokens: int = 4096) -> str:
     url = base_url.rstrip("/")
@@ -67,14 +86,20 @@ def chat(base_url: str, api_key: str, model: str, messages: list, *,
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=net.tls_context()) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:300]
-        raise LLMError(f"HTTP {e.code}: {detail}") from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise LLMError(f"Network error: {e}") from e
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=net.tls_context()) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            wait = retry_wait(e.code, e.headers.get("Retry-After") if e.headers else None)
+            if attempt == 1 and wait is not None:
+                _sleep(wait)
+                continue
+            raise LLMError(f"HTTP {e.code}: {detail}") from e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise LLMError(f"Network error: {e}") from e
     try:
         return data["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as e:
