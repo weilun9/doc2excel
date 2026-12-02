@@ -25,7 +25,7 @@ function applyLang() {
   $$("[data-i18n-placeholder]").forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder)));
   $$("[data-i18n-aria]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nAria)));
   $("#btnLang").textContent = LANG === "zh" ? "EN" : "中文";
-  setInboxCollapsed($(".inbox").classList.contains("collapsed"), true);
+  setInboxCollapsed(inboxCollapsed(), true);
   renderChips();
   resetLists();   // labels and tooltips live in the rows: rebuild them in the new language
   renderAll();
@@ -99,16 +99,22 @@ function placeSliders() {
 window.addEventListener("resize", placeSliders);
 
 // Collapsible inbox, remembered per viewer.
+// Collapsed, the inbox steps out entirely and a small floating button brings it back.
+const inboxCollapsed = () => $(".desk").classList.contains("inbox-collapsed");
 function setInboxCollapsed(c, quiet) {
-  $(".inbox").classList.toggle("collapsed", c);
-  const label = t(c ? "expandInbox" : "collapseInbox");
-  $("#inboxToggle").title = label;
-  $("#inboxToggle").setAttribute("aria-label", label);
-  $("#inboxToggle").setAttribute("aria-expanded", String(!c));
-  if (!quiet) { try { localStorage.setItem("inboxCollapsed", c ? "1" : ""); } catch {} }
+  $(".desk").classList.toggle("inbox-collapsed", c);
+  $("#btnExpandInbox").classList.toggle("hidden", !c);
+  $("#inboxToggle").title = t("collapseInbox");
+  $("#inboxToggle").setAttribute("aria-label", t("collapseInbox"));
+  $("#btnExpandInbox").setAttribute("aria-label", t("expandInbox"));
+  if (!quiet) {
+    try { localStorage.setItem("inboxCollapsed", c ? "1" : ""); } catch {}
+    (c ? $("#btnExpandInbox") : $("#inboxToggle")).focus();
+  }
 }
-try { if (localStorage.getItem("inboxCollapsed") === "1") $(".inbox").classList.add("collapsed"); } catch {}
-$("#inboxToggle").onclick = () => setInboxCollapsed(!$(".inbox").classList.contains("collapsed"));
+try { if (localStorage.getItem("inboxCollapsed") === "1") setInboxCollapsed(true, true); } catch {}
+$("#inboxToggle").onclick = () => setInboxCollapsed(true);
+$("#btnExpandInbox").onclick = () => setInboxCollapsed(false);
 
 // Per-launch key injected by the server; required on every /api call.
 const D2X_KEY = document.querySelector('meta[name="d2x-key"]')?.content || "";
@@ -741,8 +747,8 @@ async function openReview(id, keepPage) {
     }
     renderReview();
     if (!sameDoc) {
-      playOnce($("#tabTable"), "enter", 200);
-      playOnce($("#fieldsGrid"), "enter", 240 + 20 * RV.draft.fields.length);
+      playOnce($("#tabTable"), "match-cut", 200);
+      playOnce($("#fieldsGrid"), "stagger-in", 240 + 20 * RV.draft.fields.length);
     }
   } finally {
     RV.loading = false;

@@ -16,6 +16,8 @@ static FILES: &[(&str, &[u8])] = &[
     asset!("fonts/atkinson-next-latin.woff2"),
     asset!("fonts/atkinson-next-latin-ext.woff2"),
     asset!("fonts/OFL.txt"),
+    asset!("fonts/inter-latin.woff2"),
+    asset!("fonts/Inter-OFL.txt"),
 ];
 
 /// The file's bytes. Names are matched exactly; nothing outside the list

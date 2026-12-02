@@ -1,63 +1,63 @@
 ---
 name: Doc2Excel
-description: Workspace Desk — a calm Material 3 desk where the photo and the numbers lead.
+description: Desk Glass — an Apple-style desktop desk with concentric corners, borderless controls and frosted floating docks.
 colors:
-  canvas: "#f4f6f9"
+  canvas: "#f2f4f7"
   surface: "#ffffff"
-  surface-low: "#f8fafc"
-  surface-high: "#eef2f6"
-  surface-highest: "#e4e9f0"
-  photo-ground: "#eaedf2"
-  text: "#1f1f1f"
-  muted: "#5f6368"
-  faint: "#80868b"
-  outline: "#c4c7c5"
-  outline-var: "#e1e3e1"
-  primary: "#0b57d0"
-  primary-hover: "#0842a0"
-  primary-container: "#d3e3fd"
-  on-primary-container: "#041e49"
-  inverse: "#202124"
-  red: "#d93025"
-  red-press: "#b3261e"
-  ok-bg: "#e6f4ea"
-  ok-text: "#137333"
-  warn-bg: "#fef7e0"
-  warn-text: "#b06000"
-  err-bg: "#fce8e6"
-  err-text: "#b3261e"
+  surface-low: "#f7f8fa"
+  fill: "rgba(118,118,128,.10)"
+  fill-hover: "rgba(118,118,128,.16)"
+  photo-ground: "#e8ebf0"
+  glass: "rgba(255,255,255,.82)"
+  glass-dark: "rgba(28,28,30,.84)"
+  text: "#1d1d1f"
+  muted: "#6e6e73"
+  faint: "#8e8e93"
+  hairline: "rgba(0,0,0,.07)"
+  primary: "#0071e3"
+  primary-hover: "#0062c4"
+  primary-container: "rgba(0,113,227,.12)"
+  on-primary-container: "#004c99"
+  red: "#ff3b30"
+  ok-bg: "rgba(29,131,72,.11)"
+  ok-text: "#156636"
+  warn-bg: "rgba(230,126,0,.12)"
+  warn-text: "#9e5600"
+  err-bg: "rgba(255,59,48,.11)"
+  err-text: "#c9251c"
 typography:
   body:
-    fontFamily: "Atkinson Next, Google Sans Text, Segoe UI, Microsoft YaHei UI, sans-serif"
+    fontFamily: "-apple-system, SF Pro Text, Inter, Segoe UI Variable, Microsoft YaHei UI, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.45
   title:
-    fontFamily: "Atkinson Next, Segoe UI, Microsoft YaHei UI, sans-serif"
-    fontSize: "27px"
+    fontFamily: "Inter"
+    fontSize: "24px"
     fontWeight: 700
     lineHeight: 1.2
   review-data:
-    fontFamily: "Atkinson Next, Segoe UI, Microsoft YaHei UI, sans-serif"
-    fontSize: "21px"
+    fontFamily: "Inter (cv05, cv08, zero, tnum)"
+    fontSize: "18px"
     fontWeight: 600
     lineHeight: 1.3
   ocr-text:
-    fontFamily: "Consolas, Microsoft YaHei UI, monospace"
-    fontSize: "19.5px"
+    fontFamily: "SF Mono, Cascadia Mono, Consolas, Microsoft YaHei UI, monospace"
+    fontSize: "15.5px"
     fontWeight: 400
-    lineHeight: 1.5
+    lineHeight: 1.6
   label:
-    fontFamily: "Atkinson Next, Segoe UI, Microsoft YaHei UI, sans-serif"
-    fontSize: "12.5px"
-    fontWeight: 500
+    fontFamily: "Inter"
+    fontSize: "12px"
+    fontWeight: 600
     lineHeight: 1.4
 rounded:
-  sm: "6px"
-  md: "10px"
-  lg: "16px"
-  xl: "24px"
-  pill: "999px"
+  chip: "8px"
+  control: "10px"
+  card: "12px"
+  segment: "13px"
+  dock: "18px"
+  modal: "22px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -68,36 +68,34 @@ components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.surface}"
-    rounded: "{rounded.pill}"
-    padding: "8px 16px"
+    rounded: "{rounded.control}"
+    padding: "8px 14px"
   button-primary-hover:
     backgroundColor: "{colors.primary-hover}"
   button-danger:
     backgroundColor: "{colors.red}"
     textColor: "{colors.surface}"
-    rounded: "{rounded.pill}"
-  button-secondary:
-    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.control}"
+  button-fill:
+    backgroundColor: "{colors.fill}"
     textColor: "{colors.text}"
-    rounded: "{rounded.pill}"
-    padding: "8px 16px"
-  button-on:
-    backgroundColor: "{colors.primary-container}"
-    textColor: "{colors.on-primary-container}"
+    rounded: "{rounded.control}"
+  button-plain:
+    backgroundColor: "transparent"
+    textColor: "{colors.text}"
   shell:
-    backgroundColor: "{colors.surface}"
+    backgroundColor: "{colors.glass}"
     textColor: "{colors.text}"
-    height: "66px"
+    height: "64px"
   inbox-row-open:
     backgroundColor: "{colors.primary-container}"
-  tab-active:
+  segment-active:
     backgroundColor: "{colors.surface}"
-    textColor: "{colors.on-primary-container}"
-    rounded: "{rounded.pill}"
-  floating-toolbar:
-    backgroundColor: "{colors.inverse}"
-    textColor: "{colors.surface}"
-    rounded: "{rounded.pill}"
+    textColor: "{colors.text}"
+  floating-dock:
+    backgroundColor: "{colors.glass-dark}"
+    textColor: "#f5f5f7"
+    rounded: "{rounded.dock}"
 ---
 
 # Doc2Excel design system
@@ -105,69 +103,95 @@ components:
 ## Overview
 
 A working tool for one person checking a handful of supplier bills a day. A
-slim white header carries the batch as a row of pill stations — All, Read,
-Build, Review, Confirmed — with a count on each, then compact branch pills for
+slim frosted header carries the batch as a segmented control — All, Read,
+Build, Review, Confirmed — with a count on each, then small branch chips for
 Excel, DynaMod and ERP. Below it the desk is three work areas: the inbox, the
 original photo, and the recognised table. Confirm & next moves the bill one
-station on and opens the next. The look follows Google Material 3 / Workspace:
-tonal surfaces instead of hard lines, one blue for action, ordinary web
-controls.
+station on and opens the next. The look follows Apple's desktop apps:
+concentric corners, borderless controls, hairlines instead of borders, frosted
+glass only for things that float, one blue for action.
 
 ## Colors
 
-Calm and light: surfaces separate areas by tone, Google Blue marks action, and
-semantic colours carry meaning only.
-
-- **canvas / surface** — the canvas is a light Workspace grey; work areas,
-  dialogs and cards are white; side panels and table headers use
-  surface-low / surface-high.
-- **primary (Google Blue)** — the single primary action in a view (Confirm &
-  next, Save, Update) and focus rings. Selected things (open inbox row, active
-  tab, current station, toggled filter) use primary-container with
-  on-primary-container text.
-- **inverse** — floating things that sit on the photo: the photo toolbar and
-  the toast.
+- **canvas / surface** — light grey canvas, white work areas and cards,
+  surface-low for side panels and table headers.
+- **fill** — Apple's translucent system grey; every non-primary button,
+  select, search box and segmented control sits on it (hover: fill-hover).
+- **primary (#0071e3)** — the single primary action in a view (Confirm & next,
+  Save, Update) and focus rings. Selected things (open inbox row, toggled
+  branch, settings section) use primary-container.
+- **glass-dark** — floating things over the photo or the inbox: photo dock,
+  selection dock, phone popover, toast. **glass** — header, menus, action bar.
 - **red** — destructive confirms only (Delete, Discard).
-- Status uses the Google semantic pairs: ok (confirmed, totals add up), warn
-  (needs check, missing key), err (failed). Text on colour is the pair's own
-  dark tone, never grey.
+- Status pairs: ok (confirmed, totals add up), warn (needs check, missing
+  key), err (failed). Text on colour is the pair's own dark tone, never grey.
 - Branch dots: Excel green, DynaMod amber, ERP blue.
 
 ## Typography
 
-Atkinson Hyperlegible Next, self-hosted in `app/web/fonts/` (OFL), chosen for
-unmistakable 0/O and 1/l/I in invoice numbers. Chinese falls back to Microsoft
-YaHei UI. One face on a strict ladder: 12.5 labels, 14 body, 16 headings,
-21 review data (the 1.5x rule for recognised content), 27 the bill title.
-OCR text stays monospace because it is data. Tabular figures for every number.
+System UI first (SF Pro on a Mac), then Inter, self-hosted in
+`app/web/fonts/inter-latin.woff2` (OFL, `Inter-OFL.txt`), so Windows renders
+Inter. Inter's `cv05` (tailed l) and `cv08` (serifed I) are on everywhere;
+recognised data (field values, table cells, amounts, the bill title) also gets
+`zero` (slashed 0) and `tnum`, so 0/O and 1/l/I never mix in invoice numbers.
+Chinese falls back to Microsoft YaHei UI. Ladder: 12 labels, 13.5 body,
+15.5 headings and table cells, 18 field values, 24 the bill title. OCR text is
+monospace because it is data. The phone page still uses Atkinson Next.
 
 ## Layout
 
-Header 66px. Inbox 320px (280px under 1300px) with a search box and a "needs
-check" toggle under its heading. Photo and result split by a draggable,
-keyboard-resizable divider (default 44%, 20-80%). Under 1440px stations and
-pickers tighten; under 1300px picker captions hide (the missing-key chip always
-stays), branch pills shrink but stay, toolbars go icon-only and the next-bill
-hint hides. Minimum window 1000x640 has no horizontal overflow.
+Header 64px. Inbox 316px (276px under 1300px) with a search box and a "needs
+check" toggle under its heading; it can be collapsed away entirely, leaving a
+small floating button at the top left of the work area (remembered per
+viewer). Photo and result split by a draggable, keyboard-resizable divider
+(default 44%, 20-80%). Under 1440px stations and pickers tighten; under 1300px
+picker captions hide (the missing-key chip always stays), toolbars go
+icon-only. The next-bill hint shrinks first and hides when the result pane is
+640px or narrower, so Confirm & next always fits. Minimum window 1000x640 has
+no horizontal overflow.
+
+## Shapes: concentric corners
+
+Outer radius = inner radius + padding, so nested corners stay parallel:
+
+| Level | Where | Radius |
+| --- | --- | --- |
+| L1 | dialogs, phone popover, empty-state phone card | 22 (inner blocks 10-12) |
+| L2 | photo dock, selection dock | 18 (padding 4-11, buttons 8-12) |
+| L2 | segmented controls: stations 13 / tabs 11, padding 3 | pill inside 10 / 8 |
+| L3 | inbox rows, field cards, table frame, empty-state cards | 12-16 |
+| L4 | buttons, inputs, selects 10; small buttons 9; chips 8; counts 999 | |
+
+Engines that support `corner-shape: squircle` get continuous corners on
+dialogs, docks, cards, rows, buttons and segmented controls.
+
+Status markers differ by shape as well as colour: ring = waiting for review,
+filled = done, two counter-turning rings = processing, triangle = error.
+
+## Buttons
+
+- **Plain** (Copy, Save, Send, Edit, photo tools): no border, no fill; a soft
+  rounded fill appears on hover; press scales to 0.95.
+- **Filled** (Files, Phone, Scanner, Excel / DynaMod / ERP, Re-run): no
+  border, translucent system grey.
+- **Primary** (Confirm & next, Save, Update): solid blue with a faint top
+  highlight and a soft blue shadow.
+No button has an outline. Icons are Lucide (ISC, notice in `index.html`),
+1.75 stroke, round caps, inlined as a sprite.
 
 ## Elevation & Depth
 
-Areas are told apart by surface tone first, 1px outline-var lines second.
-Shadows are Material levels: level 1 on primary buttons and the selected
-station, level 2 on the photo sheet, pop on popovers, menus and the floating
-toolbar, dialog on modals.
-
-Things that float over content are frosted glass (`blur(16px) saturate(180%)`
-with a thin inner highlight): dark glass for the photo dock, the selection
-dock and the phone popover, light glass for menus. The header does not float
-over anything, so it stays solid white. Behind a dialog the scrim blurs the
-desk and the desk steps back to `scale(0.99)`.
+Hairlines (`0 0 0 .5px`) and a top inner highlight replace 1px borders.
+Shadows: level 1 on cards and the active segment, level 2 on the photo sheet,
+pop on docks and popovers, dialog on modals. Frosted glass
+(`blur(18px) saturate(180%)`) only on things that float or sit over scrolling
+content. Behind a dialog the scrim blurs and the desk steps back to
+`scale(0.99)`.
 
 ## Motion
 
-One gentle spring (`--spring`, a CSS `linear()` curve, ~7% overshoot) for
-things that enter and for press release; 140-240ms; nothing ever blocks
-input. What moves:
+Spring easing (`--ease-spring`) for things that enter and for press release;
+140-240ms; nothing ever blocks input. What moves:
 
 - the pill behind the current station and the current tab slides to it;
 - a station count ticks once when its number changes;
@@ -175,33 +199,26 @@ input. What moves:
   out; rows shown or hidden by search and filters appear at once;
 - the selection dock rises from the bottom of the inbox;
 - a different bill slides in once, its header fields settle in a 20ms stagger;
-- the proof line pulses green once when an edit makes the totals agree;
-- a soft shimmer over the photo while a page image loads (after 150ms);
-- empty-state cards catch a soft blue edge light under the pointer.
+- the proof line pulses once when an edit makes the totals agree;
+- a shimmer on the photo while a page image loads;
+- empty-state cards catch a soft blue light under the pointer;
+- photo-dock icons grow slightly on hover without moving their neighbours.
 
-Typing, adding rows, undo, polling and filtering never animate. Everything
-above turns off under `prefers-reduced-motion`.
-
-## Shapes
-
-Buttons, chips, tabs, search and toolbars are pills. Radius 10 for inputs,
-selects and cards, 16 for popovers and panels, 24 for dialogs. Status markers
-differ by shape as well as colour: ring = waiting for review, filled = done,
-dashed spinning ring = processing, triangle = error.
+Typing, adding rows, undo, polling, filtering and collapsing the inbox never
+animate. Everything above turns off under `prefers-reduced-motion`.
 
 ## Components
 
-- **Station pills** (header): buttons that filter the inbox; the current
-  station has a blue dot with a primary-container halo.
-- **Inbox**: collapses to a 52px rail (remembered per viewer); search (title, file name, ref, amount), "needs check" toggle
+- **Segmented stations** (header): buttons that filter the inbox.
+- **Inbox**: search (title, file name, ref, amount), "needs check" toggle
   (errors, warnings, failed ERP sends), rows with checkbox, status marker,
   title + meta, amount, delete on hover.
-- **Selection bar**: appears only when documents are ticked; Excel / DynaMod / ERP.
+- **Selection dock**: appears only when documents are ticked; Excel / DynaMod / ERP.
 - **Phone popover**: grows from the Phone button; QR, address picker, count.
-- **Review**: floating inverse photo toolbar (zoom out, zoom level — click for
-  100% — zoom in, fit width, view-only rotate, rotate and re-read left/right);
-  Table / OCR text pill tabs; header fields as a grid of cards; proof line for
-  totals; action bar with Edit, Re-run menu, and Confirm & next.
+- **Review**: floating photo dock (zoom out, zoom level — click for 100% —
+  zoom in, fit width, view-only rotate, rotate and re-read left/right);
+  Table / OCR text segmented tabs; header fields as a grid of cards; proof
+  line for totals; action bar with Edit, Re-run menu, and Confirm & next.
 - **Confirm dialog**: in-app replacement for `confirm()`; red action for
   destructive choices with focus on Cancel; Esc and the scrim cancel.
 - **Settings**: section nav on surface-low with a status line per section; one
@@ -215,10 +232,11 @@ field itself has nothing to undo.
 
 ## Do's and Don'ts
 
-- Do keep Google Blue for the one primary action per view.
+- Do keep blue for the one primary action per view.
+- Do keep corners concentric when nesting.
 - Do show status with shape and colour together.
 - Do use the in-app confirm dialog, never native `confirm()` / `alert()`.
-- Do keep motion to the list under Motion; honour `prefers-reduced-motion`.
+- Don't put borders on buttons.
 - Don't animate polling updates, typing, filtering or table edits; a tab
   switch moves only its pill, never the content.
 - Don't add side stripes, eyebrow labels, glyph icons or gradient text.
