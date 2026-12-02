@@ -139,6 +139,7 @@ window.I18N = {
     deleteBtn: "删除",
     discardBtn: "放弃修改",
     clickToConfig: "点击前往设置",
+    collapseInbox: "收起单据栏", expandInbox: "展开单据栏",
   },
   en: {
     tagline: "Scans / photos → Excel",
@@ -280,5 +281,6 @@ window.I18N = {
     deleteBtn: "Delete",
     discardBtn: "Discard",
     clickToConfig: "Click to configure",
+    collapseInbox: "Collapse the inbox", expandInbox: "Expand the inbox",
   },
 };

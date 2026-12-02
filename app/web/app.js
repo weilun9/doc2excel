@@ -25,6 +25,7 @@ function applyLang() {
   $$("[data-i18n-placeholder]").forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder)));
   $$("[data-i18n-aria]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nAria)));
   $("#btnLang").textContent = LANG === "zh" ? "EN" : "中文";
+  setInboxCollapsed($(".inbox").classList.contains("collapsed"), true);
   renderChips();
   resetLists();   // labels and tooltips live in the rows: rebuild them in the new language
   renderAll();
@@ -68,6 +69,46 @@ function confirmDialog({ title, message, confirmText, danger = false }) {
     (danger ? cancelBtn : okBtn).focus();
   });
 }
+
+// Restart a one-shot CSS animation class, then drop it so later re-renders never replay it.
+function playOnce(el, cls, ms) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+  clearTimeout(el["_t_" + cls]);
+  el["_t_" + cls] = setTimeout(() => el.classList.remove(cls), ms);
+}
+// Move the pill behind the current station / tab. Same place = no change, so polling never animates it.
+function placeSlider(box, el) {
+  if (!box) return;
+  let s = box.querySelector(":scope > .slider");
+  if (!s) { s = document.createElement("span"); s.className = "slider"; box.prepend(s); }
+  if (!el || !el.offsetWidth) { s.style.opacity = "0"; return; }
+  const w = el.offsetWidth + "px", h = el.offsetHeight + "px", tr = `translate(${el.offsetLeft}px, ${el.offsetTop}px)`;
+  if (s.style.width !== w) s.style.width = w;
+  if (s.style.height !== h) s.style.height = h;
+  if (s.style.transform !== tr) s.style.transform = tr;
+  s.style.opacity = "1";
+  if (!s.classList.contains("ready")) requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add("ready")));
+}
+function placeSliders() {
+  placeSlider($("#map .stations"), $("#map .station.sel"));
+  placeSlider($(".tabs"), $(".tab.active"));
+}
+window.addEventListener("resize", placeSliders);
+
+// Collapsible inbox, remembered per viewer.
+function setInboxCollapsed(c, quiet) {
+  $(".inbox").classList.toggle("collapsed", c);
+  const label = t(c ? "expandInbox" : "collapseInbox");
+  $("#inboxToggle").title = label;
+  $("#inboxToggle").setAttribute("aria-label", label);
+  $("#inboxToggle").setAttribute("aria-expanded", String(!c));
+  if (!quiet) { try { localStorage.setItem("inboxCollapsed", c ? "1" : ""); } catch {} }
+}
+try { if (localStorage.getItem("inboxCollapsed") === "1") $(".inbox").classList.add("collapsed"); } catch {}
+$("#inboxToggle").onclick = () => setInboxCollapsed(!$(".inbox").classList.contains("collapsed"));
 
 // Per-launch key injected by the server; required on every /api call.
 const D2X_KEY = document.querySelector('meta[name="d2x-key"]')?.content || "";
@@ -258,6 +299,7 @@ function renderMap() {
       if (!first) { num.classList.remove("tick"); void num.offsetWidth; num.classList.add("tick"); }
     }
   }
+  placeSlider($("#map .stations"), $("#map .station.sel"));
   for (const d of dests) {
     const key = "d:" + d.id, br = $(`#map .br[data-st="${key}"]`);
     if (!br) continue;
@@ -359,11 +401,20 @@ function renderDocs() {
   let cursor = list.firstElementChild;
   for (const d of docs) {
     let row = docRows.get(d.id);
-    if (!row) { row = createDocRow(d.id); docRows.set(d.id, row); }
+    if (!row) {
+      row = createDocRow(d.id);
+      docRows.set(d.id, row);
+      // only documents that just arrived slide in; rows coming back from a filter appear at once
+      if (renderDocs.known && !renderDocs.known.has(d.id)) {
+        row.classList.add("arrive");
+        row.addEventListener("animationend", () => row.classList.remove("arrive"), { once: true });
+      }
+    }
     patchDocRow(row, d);
     if (row !== cursor) list.insertBefore(row, cursor);
     else cursor = cursor.nextElementSibling;
   }
+  renderDocs.known = new Set(all.map((d) => d.id));
   const ready = all.filter((d) => d.status === "ready");
   $("#selAll").checked = ready.length > 0 && ready.every((d) => selected.has(d.id));
   $("#selAll").disabled = !ready.length;
@@ -411,7 +462,13 @@ $("#docList").addEventListener("click", async (e) => {
   if (e.target.closest("[data-act=del]")) {
     const ok = await confirmDialog({ title: t("confirmDeleteTitle"), message: t("deleteAsk"), confirmText: t("deleteBtn"), danger: true });
     if (!ok) return;
-    await api(`/api/doc/${id}`, { method: "DELETE" });
+    row.classList.add("leaving");
+    try {
+      await Promise.all([api(`/api/doc/${id}`, { method: "DELETE" }), new Promise((r) => setTimeout(r, 180))]);
+    } catch (err) {
+      row.classList.remove("leaving");
+      return toast(String(err.message || err), 5000);
+    }
     selected.delete(id);
     if (RV.doc && RV.doc.id === id) { RV.doc = null; RV.editing = false; }
     refresh();
@@ -490,6 +547,25 @@ $("#btnFiles").onclick = async () => {
     inp.click();
   }
 };
+// Empty state: a soft light follows the pointer along the cards' edges (purely visual).
+(() => {
+  const box = $("#empty");
+  let raf = 0, ev = null;
+  box.addEventListener("pointermove", (e) => {
+    ev = e;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      for (const card of box.querySelectorAll(".way")) {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", ev.clientX - r.left + "px");
+        card.style.setProperty("--my", ev.clientY - r.top + "px");
+      }
+    });
+  });
+  box.addEventListener("pointerenter", () => box.classList.add("lit"));
+  box.addEventListener("pointerleave", () => box.classList.remove("lit"));
+})();
 $("#emptyFiles").onclick = () => $("#btnFiles").click();
 
 $("#btnScan").onclick = async () => {
@@ -664,6 +740,10 @@ async function openReview(id, keepPage) {
       for (const el of [$("#imgWrap"), $("#tabTable"), $("#tabText")]) el.scrollTo(0, 0);
     }
     renderReview();
+    if (!sameDoc) {
+      playOnce($("#tabTable"), "enter", 200);
+      playOnce($("#fieldsGrid"), "enter", 240 + 20 * RV.draft.fields.length);
+    }
   } finally {
     RV.loading = false;
   }
@@ -702,6 +782,7 @@ function renderReview() {
   renderGrids();
   renderCheck();
   renderNext();
+  placeSlider($(".tabs"), $(".tab.active"));
 }
 
 // The bill that "Confirm & next" will open.
@@ -731,7 +812,8 @@ function renderCheck() {
   let col = -1;
   tb.columns.forEach((c, j) => { if (AMT_COL.test(String(c).trim())) col = j; });
   const vals = col < 0 ? [] : tb.rows.map((r) => String(r[col] ?? "").trim()).filter((v) => v && NUM.test(v)).map(toNum);
-  if (total === null || !vals.length) { box.classList.add("hidden"); return; }
+  const id = RV.doc && RV.doc.id;
+  if (total === null || !vals.length) { box.classList.add("hidden"); renderCheck.prev = { id, ok: null }; return; }
   const sum = vals.reduce((a, b) => a + b, 0);
   // Tax, service charge, discount and rounding sit between the line totals and the bill total.
   let adj = 0, subtotal = null;
@@ -747,6 +829,9 @@ function renderCheck() {
   const ok = near(sum, total) || near(sum + adj, total) || (subtotal !== null && near(sum, subtotal));
   box.classList.remove("hidden");
   box.classList.toggle("bad", !ok);
+  // the totals just came to agree while editing this bill: one green pulse
+  if (ok && renderCheck.prev && renderCheck.prev.id === id && renderCheck.prev.ok === false) playOnce(box, "pulse", 560);
+  renderCheck.prev = { id, ok };
   box.querySelector("use").setAttribute("href", ok ? "#i-check" : "#i-alert");
   box.querySelector("span").textContent = ok ? t("checkOk", { t: total.toFixed(2) }) : t("checkBad", { s: sum.toFixed(2), t: total.toFixed(2) });
 }
@@ -756,7 +841,7 @@ function renderGrids() {
   // Read-only (not disabled) outside edit mode, so text can still be selected and copied.
   const ro = ed ? "" : "readonly";
   $("#tTitle").readOnly = !ed;
-  $("#fieldsGrid").innerHTML = tb.fields.map((f, i) => `<div class="fcell">
+  $("#fieldsGrid").innerHTML = tb.fields.map((f, i) => `<div class="fcell" style="--i:${i}">
       <input class="k" data-f="${i}" data-k="key" value="${esc(f.key)}" ${ro} aria-label="${esc(t("key"))}">
       <input class="v" data-f="${i}" data-k="value" value="${esc(f.value)}" ${ro} aria-label="${esc(f.key || t("value"))}">
       <button class="x edit-only" data-delf="${i}" title="${esc(t("del"))}">${ico("x")}</button></div>`).join("");
@@ -1119,6 +1204,7 @@ $("#rvSave").onclick = async () => {
 
 $$(".tab").forEach((b) => b.onclick = () => {
   $$(".tab").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-selected", x === b); });
+  placeSlider($(".tabs"), b);
   $("#tabTable").classList.toggle("hidden", b.dataset.tab !== "table");
   $("#tabText").classList.toggle("hidden", b.dataset.tab !== "text");
 });

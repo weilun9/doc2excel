@@ -157,6 +157,31 @@ Shadows are Material levels: level 1 on primary buttons and the selected
 station, level 2 on the photo sheet, pop on popovers, menus and the floating
 toolbar, dialog on modals.
 
+Things that float over content are frosted glass (`blur(16px) saturate(180%)`
+with a thin inner highlight): dark glass for the photo dock, the selection
+dock and the phone popover, light glass for menus. The header does not float
+over anything, so it stays solid white. Behind a dialog the scrim blurs the
+desk and the desk steps back to `scale(0.99)`.
+
+## Motion
+
+One gentle spring (`--spring`, a CSS `linear()` curve, ~7% overshoot) for
+things that enter and for press release; 140-240ms; nothing ever blocks
+input. What moves:
+
+- the pill behind the current station and the current tab slides to it;
+- a station count ticks once when its number changes;
+- a document that just arrived slides into the inbox, a deleted one slides
+  out; rows shown or hidden by search and filters appear at once;
+- the selection dock rises from the bottom of the inbox;
+- a different bill slides in once, its header fields settle in a 20ms stagger;
+- the proof line pulses green once when an edit makes the totals agree;
+- a soft shimmer over the photo while a page image loads (after 150ms);
+- empty-state cards catch a soft blue edge light under the pointer.
+
+Typing, adding rows, undo, polling and filtering never animate. Everything
+above turns off under `prefers-reduced-motion`.
+
 ## Shapes
 
 Buttons, chips, tabs, search and toolbars are pills. Radius 10 for inputs,
@@ -168,7 +193,7 @@ dashed spinning ring = processing, triangle = error.
 
 - **Station pills** (header): buttons that filter the inbox; the current
   station has a blue dot with a primary-container halo.
-- **Inbox**: search (title, file name, ref, amount), "needs check" toggle
+- **Inbox**: collapses to a 52px rail (remembered per viewer); search (title, file name, ref, amount), "needs check" toggle
   (errors, warnings, failed ERP sends), rows with checkbox, status marker,
   title + meta, amount, delete on hover.
 - **Selection bar**: appears only when documents are ticked; Excel / DynaMod / ERP.
@@ -193,8 +218,8 @@ field itself has nothing to undo.
 - Do keep Google Blue for the one primary action per view.
 - Do show status with shape and colour together.
 - Do use the in-app confirm dialog, never native `confirm()` / `alert()`.
-- Do keep motion to entering things (dialogs, popovers, menus, toasts) and
-  press feedback; honour `prefers-reduced-motion`.
-- Don't animate polling updates, tab switches or keyboard actions.
+- Do keep motion to the list under Motion; honour `prefers-reduced-motion`.
+- Don't animate polling updates, typing, filtering or table edits; a tab
+  switch moves only its pill, never the content.
 - Don't add side stripes, eyebrow labels, glyph icons or gradient text.
 - Don't load anything from the network: the app runs offline.

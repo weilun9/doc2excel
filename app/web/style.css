@@ -603,3 +603,142 @@ table.grid { border-collapse: collapse; width: 100%; font-variant-numeric: tabul
 
 /* narrow windows: the editing note shrinks to its icon (full text in its tooltip) */
 @media (max-width: 1300px) { .edit-note > span { display: none; } .edit-note { padding: 5px 8px; } }
+
+/* ======================================================================
+   Glass & motion layer.
+   Floating things are frosted glass; the desk behind a dialog steps back.
+   Every move is 140-240ms, never blocks input, and stops for reduced motion.
+   ====================================================================== */
+:root {
+  /* gentle spring (~7% overshoot), pure CSS */
+  --spring: linear(0, 0.157, 0.438 9.7%, 0.789 17.4%, 0.944 22.4%, 1.031 27.5%, 1.064 31.7%, 1.067 34.6%, 1.048 40.7%, 1.003 53.3%, 0.993 61.3%, 1);
+  --glass-dark: rgba(32, 33, 36, .78);
+  --glass-light: rgba(255, 255, 255, .80);
+  --glass-blur: blur(16px) saturate(180%);
+  --glass-edge-dark: inset 0 1px 0 rgba(255, 255, 255, .12), inset 0 0 0 1px rgba(255, 255, 255, .06);
+  --glass-edge-light: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 0 0 1px rgba(255, 255, 255, .5);
+}
+
+/* frosted floating layers */
+.photo-bar, .sel-bar, .pop {
+  background: var(--glass-dark); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.photo-bar { box-shadow: var(--shadow-pop), var(--glass-edge-dark); }
+.pop { box-shadow: var(--shadow-pop), var(--glass-edge-dark); }
+.pop::after { background: var(--glass-dark); clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.menu {
+  background: var(--glass-light); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-pop), var(--glass-edge-light);
+}
+
+/* spring on things that enter, and on press release */
+.btn, .tool { transition-timing-function: var(--spring), ease, ease, ease; }
+.modal > * { transition: transform 240ms var(--spring), opacity 200ms var(--ease-out); }
+.menu { transition: transform 200ms var(--spring), opacity 140ms var(--ease-out), display 200ms allow-discrete; }
+.pop { transition: transform 220ms var(--spring), opacity 160ms var(--ease-out), display 220ms allow-discrete; }
+
+/* focus pull: the desk blurs and steps back behind a dialog */
+.modal { background: rgba(32, 33, 36, .32); -webkit-backdrop-filter: blur(6px) saturate(120%); backdrop-filter: blur(6px) saturate(120%); }
+.desk { transition: transform 240ms var(--ease-out); transform-origin: 50% 40%; }
+body:has(.modal:not(.hidden)) .desk { transform: scale(0.99); }
+
+/* sliding pill behind the current station / tab */
+.map .stations, .tabs { position: relative; }
+.slider {
+  position: absolute; top: 0; left: 0; height: 0; width: 0; border-radius: 999px; pointer-events: none;
+  background: var(--surface); box-shadow: var(--shadow-1); opacity: 0;
+}
+.slider.ready { transition: transform 220ms var(--spring), width 220ms var(--spring), opacity 140ms ease; }
+.station, .tab { position: relative; z-index: 1; }
+.station.sel, .tab.active { background: transparent; box-shadow: none; }
+.station .n.tick { animation: count-tick 260ms var(--spring); }
+
+/* collapsible inbox */
+.inbox-toggle { margin-left: 2px; color: var(--muted); }
+.inbox-toggle svg.i { width: 18px; height: 18px; }
+.inbox.collapsed { width: 52px; }
+.inbox.collapsed > :not(.inbox-head), .inbox.collapsed .inbox-head > :not(.inbox-toggle) { display: none !important; }
+.inbox.collapsed .inbox-head { flex-direction: column; padding: 12px 0; }
+.inbox.collapsed .inbox-toggle svg.i { transform: scaleX(-1); }
+
+/* search: blue glass when focused, clear button fades */
+.search-box svg.i { transition: color 140ms ease; }
+.search-box:focus-within > svg.i { color: var(--primary); }
+.search-box:focus-within { box-shadow: 0 0 0 4px rgba(11, 87, 208, .14), 0 1px 6px rgba(11, 87, 208, .10); }
+.search-clear { transition: opacity 140ms ease, transform 140ms var(--spring), display 140ms allow-discrete; }
+.search-clear.hidden { opacity: 0; transform: scale(.6); }
+@starting-style { .search-clear { opacity: 0; transform: scale(.6); } }
+
+/* inbox rows: new ones slide in, deleted ones slide out (filters stay instant) */
+.doc.arrive { animation: row-in 180ms var(--ease-out); }
+.doc.leaving { opacity: 0; transform: translateX(-10px); transition: opacity 180ms ease, transform 180ms var(--ease-out); pointer-events: none; }
+@keyframes row-in { from { opacity: 0; transform: translateY(-6px); } }
+
+/* selection dock floats up from the bottom of the inbox */
+.sel-bar {
+  margin: 0 8px 8px; border-radius: 18px; box-shadow: var(--shadow-pop), var(--glass-edge-dark);
+  transition: transform 220ms var(--spring), opacity 160ms ease, display 220ms allow-discrete;
+}
+.sel-bar.hidden { opacity: 0; transform: translateY(14px); }
+@starting-style { .sel-bar { opacity: 0; transform: translateY(14px); } }
+
+/* processing marker: two rings turning against each other */
+.mk.busy {
+  position: relative; border: 2.5px solid var(--primary-container); border-top-color: var(--primary);
+  animation: spin .9s linear infinite;
+}
+.mk.busy::after {
+  content: ""; position: absolute; inset: 1px; border-radius: 50%;
+  border: 1.5px solid transparent; border-bottom-color: var(--primary); animation: spin .6s linear infinite reverse;
+}
+
+/* empty state: soft blue light follows the pointer around each card's edge */
+.way { position: relative; isolation: isolate; }
+.way::before, .way::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  opacity: 0; transition: opacity 200ms ease;
+}
+.way::before {
+  padding: 1px; z-index: 1;
+  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(11, 87, 208, .55), transparent 65%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.way::after { z-index: -1; background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), rgba(11, 87, 208, .06), transparent 70%); }
+.empty.lit .way::before, .empty.lit .way::after { opacity: 1; }
+
+/* photo dock: icons lift on hover without moving their neighbours */
+@media (hover: hover) and (pointer: fine) {
+  .photo-bar .tool:hover:not(:disabled) svg.i { transform: scale(1.12); }
+}
+.photo-bar .tool svg.i { transition: transform 160ms var(--spring); }
+.tool:active:not(:disabled) { transform: scale(0.93); }
+
+/* image loading: a soft shimmer after a short wait (quick loads never flash) */
+.pane.original::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 160ms ease;
+  background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, .45) 50%, transparent 65%) 0 0 / 220% 100%;
+}
+.pane.original:has(img.loading)::after { opacity: 1; transition-delay: 150ms; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+
+/* review: a new bill slides in once, its fields settle in a quick stagger */
+#tabTable.enter { animation: page-in 160ms var(--ease-out); }
+@keyframes page-in { from { opacity: .4; transform: translateX(10px); } }
+.fields.enter .fcell { animation: field-in 200ms var(--ease-out) both; animation-delay: calc(var(--i, 0) * 20ms); }
+@keyframes field-in { from { opacity: 0; transform: translateY(5px); } }
+/* proof line turns green: one crisp pulse */
+.check-line.pulse { animation: check-pulse 520ms var(--ease-out); }
+@keyframes check-pulse { 0% { box-shadow: 0 0 0 0 rgba(19, 115, 51, .38); } 100% { box-shadow: 0 0 0 10px rgba(19, 115, 51, 0); } }
+/* editing: the row being typed in is lifted */
+.review.editing .grid tr:focus-within td { background: #f3f7fe; }
+.review.editing .grid tr:focus-within td.rn { color: var(--primary); font-weight: 700; }
+
+@media (prefers-reduced-motion: reduce) {
+  .slider.ready, .desk, .sel-bar, .search-clear, .photo-bar .tool svg.i { transition: none; }
+  body:has(.modal:not(.hidden)) .desk { transform: none; }
+  .doc.arrive, #tabTable.enter, .fields.enter .fcell, .check-line.pulse, .station .n.tick { animation: none; }
+  .mk.busy, .mk.busy::after, .pane.original:has(img.loading)::after { animation: none; }
+  .sel-bar.hidden { transform: none; }
+  @starting-style { .sel-bar, .search-clear { transform: none; } }
+}
