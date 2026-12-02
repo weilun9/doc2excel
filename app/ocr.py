@@ -214,9 +214,28 @@ VISION_TABLE_PROMPT = (
     'Return ONLY a JSON object with this shape:\n{\n  "lines": ["Invoice No: | INV-001"],', 1)
 
 
-def vision_page(img: Image.Image) -> tuple[list[list[str]], dict]:
+MAX_HINT_CHARS = 8000
+
+OCR_HINT_INTRO = (
+    "\nReference: local OCR text of this same page, read before you. It can misread "
+    "characters, merge or split columns and order lines differently, so take the layout "
+    "from the image. Use it to double-check what is hard to read in the image: every digit "
+    "of numbers, amounts, dates, codes and barcodes, and the spelling of names. Where the "
+    "image and this text disagree, trust the image.\n<<<OCR\n")
+
+
+def vision_prompt(ocr_hint: str = "") -> str:
+    """The one-step vision prompt, with the local OCR text of the page as a reference."""
+    hint = (ocr_hint or "").strip()
+    if not hint:
+        return VISION_TABLE_PROMPT
+    return VISION_TABLE_PROMPT + OCR_HINT_INTRO + hint[:MAX_HINT_CHARS] + "\nOCR>>>"
+
+
+def vision_page(img: Image.Image, ocr_hint: str = "") -> tuple[list[list[str]], dict]:
     """One call per page: the vision model returns the transcription AND the
-    table, so the layout it sees is not lost in a text-only second step."""
+    table, so the layout it sees is not lost in a text-only second step.
+    ocr_hint: the local OCR text of the page, given to the model to check against."""
     img = _shrink(img, 2000)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=88)
@@ -224,7 +243,7 @@ def vision_page(img: Image.Image) -> tuple[list[list[str]], dict]:
     content = llm.chat(
         config.get("VISION_BASE_URL"), config.get("VISION_API_KEY"), config.get("VISION_MODEL"),
         [{"role": "user", "content": [
-            {"type": "text", "text": VISION_TABLE_PROMPT},
+            {"type": "text", "text": vision_prompt(ocr_hint)},
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
         ]}],
         timeout=240, max_tokens=8000,
@@ -277,16 +296,23 @@ def run(path: Path, pages: list[Image.Image], progress=None) -> dict:
     for i, img in enumerate(pages):
         if progress:
             progress(i + 1, len(pages), engine)
+        local = None
         if engine == "vision":
+            # Read the page locally first: the vision model checks digits and codes
+            # against this text, and it is the fallback if the vision call fails.
             try:
-                rows, table = vision_page(img)
+                local = rapid_page(img)
+            except Exception:  # a hint is optional; never block the vision read
+                local = None
+            try:
+                rows, table = vision_page(img, rows_to_text([local[0]]) if local else "")
                 out_pages.append(rows)
                 boxes.append([])
                 tables.append(table)
                 continue
             except llm.LLMError:
                 engine = "rapidocr"  # fall back for this and the remaining pages
-        rows, items = rapid_page(img)
+        rows, items = local if local else rapid_page(img)
         out_pages.append(rows)
         boxes.append(items)
         tables.append(None)

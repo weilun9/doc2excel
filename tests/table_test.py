@@ -144,5 +144,58 @@ try:
 except llm.LLMError:
     check("non-JSON vision reply raises LLMError (-> local OCR fallback)", True)
 
+# ---------- vision reads with the local OCR text as a reference ----------
+check("no hint -> plain vision prompt", ocr.vision_prompt("") == ocr.VISION_TABLE_PROMPT)
+p = ocr.vision_prompt("Barcode | 9556001234567")
+check("hint is appended to the vision prompt", p.startswith(ocr.VISION_TABLE_PROMPT) and "9556001234567" in p
+      and "trust the image" in p)
+check("hint is capped", len(ocr.vision_prompt("x" * 50000)) < len(ocr.VISION_TABLE_PROMPT) + ocr.MAX_HINT_CHARS + 1000)
+
+order, local_calls = [], []
+
+
+def fake_rapid(img):
+    local_calls.append(1)
+    order.append("local")
+    return [["Barcode", "9556001234567"]], [{"t": "Barcode"}]
+
+
+def hint_chat(base_url, api_key, model, messages, **kw):
+    order.append("vision")
+    calls.append(messages)
+    return fake_chat(base_url, api_key, model, messages, **kw)
+
+
+real_rapid, real_engine = ocr.rapid_page, ocr.choose_engine
+ocr.rapid_page, ocr.choose_engine = fake_rapid, (lambda: "vision")
+calls.clear()
+llm.chat = hint_chat
+img = Image.new("RGB", (400, 300), "white")
+res = ocr.run(Path("page.jpg"), [img])
+sent = calls[0][-1]["content"][0]["text"]
+check("local OCR runs before the vision call", order == ["local", "vision"], order)
+check("vision prompt carries the local OCR text", "Barcode | 9556001234567" in sent)
+check("vision result is kept", res["engine"] == "vision" and res.get("vision_tables"), res)
+
+order.clear(); local_calls.clear()
+llm.chat = bad_chat
+res = ocr.run(Path("page.jpg"), [img])
+check("vision failure falls back to the same local read (no second OCR)",
+      res["engine"] == "rapidocr" and len(local_calls) == 1 and res["pages"] == [[["Barcode", "9556001234567"]]],
+      (res, local_calls))
+
+
+def broken_rapid(img):
+    raise RuntimeError("model missing")
+
+
+ocr.rapid_page = broken_rapid
+llm.chat = hint_chat
+calls.clear()
+res = ocr.run(Path("page.jpg"), [img])
+check("a failing local OCR does not block the vision read",
+      res["engine"] == "vision" and calls[0][-1]["content"][0]["text"] == ocr.VISION_TABLE_PROMPT)
+ocr.rapid_page, ocr.choose_engine = real_rapid, real_engine
+
 print("\nALL PASSED" if not FAILS else f"\n{FAILS} FAILED")
 sys.exit(1 if FAILS else 0)

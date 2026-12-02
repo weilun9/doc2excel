@@ -572,7 +572,26 @@ pub fn rapid_page(img: &RgbImage) -> Result<(Vec<Vec<String>>, Vec<Item>), Strin
     Ok((rows, items))
 }
 
-fn vision_prompt() -> String {
+const MAX_HINT_CHARS: usize = 8000;
+
+/// The one-step vision prompt, with the local OCR text of the page as a reference.
+fn vision_prompt(ocr_hint: &str) -> String {
+    let base = vision_base_prompt();
+    let hint = ocr_hint.trim();
+    if hint.is_empty() {
+        return base;
+    }
+    let hint: String = hint.chars().take(MAX_HINT_CHARS).collect();
+    base + "\nReference: local OCR text of this same page, read before you. It can misread \
+characters, merge or split columns and order lines differently, so take the layout \
+from the image. Use it to double-check what is hard to read in the image: every digit \
+of numbers, amounts, dates, codes and barcodes, and the spelling of names. Where the \
+image and this text disagree, trust the image.\n<<<OCR\n"
+        + &hint
+        + "\nOCR>>>"
+}
+
+fn vision_base_prompt() -> String {
     let rules = structure::SCHEMA_RULES.replacen(
         "Return ONLY a JSON object with this shape:\n{",
         "Return ONLY a JSON object with this shape:\n{\n  \"lines\": [\"Invoice No: | INV-001\"],",
@@ -592,7 +611,9 @@ crossed out by hand: leave it OUT of rows.\n"
 }
 
 /// One call per page: the vision model returns the transcription AND the table.
-pub fn vision_page(img: &RgbImage) -> Result<(Vec<Vec<String>>, Table), llm::LlmError> {
+/// `ocr_hint`: the local OCR text of the page, given to the model to check against.
+pub fn vision_page(img: &RgbImage, ocr_hint: &str) -> Result<(Vec<Vec<String>>, Table), llm::LlmError> {
+    let prompt = vision_prompt(ocr_hint);
     let img = shrink(img, 2000);
     let mut buf = Cursor::new(vec![]);
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 88)
@@ -602,14 +623,14 @@ pub fn vision_page(img: &RgbImage) -> Result<(Vec<Vec<String>>, Table), llm::Llm
     let (base, key, model) = (config::get("VISION_BASE_URL"), config::get("VISION_API_KEY"), config::get("VISION_MODEL"));
     let content = if llm::is_gemini_native(&base) {
         // Gemini's own API: high image resolution and a strict JSON schema.
-        llm::gemini_interaction(&base, &key, &model, &vision_prompt(), &b64, vision_schema(), 240, 8000)?
+        llm::gemini_interaction(&base, &key, &model, &prompt, &b64, vision_schema(), 240, 8000)?
     } else {
         llm::chat(
             &base,
             &key,
             &model,
             json!([{"role": "user", "content": [
-                {"type": "text", "text": vision_prompt()},
+                {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}},
             ]}]),
             true,
@@ -701,8 +722,14 @@ pub fn run(
     let (mut out_pages, mut boxes, mut tables) = (vec![], vec![], vec![]);
     for (i, img) in imgs.iter().enumerate() {
         progress(i + 1, imgs.len(), engine);
+        let local_read = |img: &RgbImage| if light_on_fallback { rapid_page(&enhance::light_only(img)) } else { rapid_page(img) };
+        let mut local = None;
         if engine == "vision" {
-            match vision_page(img) {
+            // Read the page locally first: the vision model checks digits and codes
+            // against this text, and it is the fallback if the vision call fails.
+            local = local_read(img).ok();
+            let hint = local.as_ref().map(|(rows, _)| rows_to_text(std::slice::from_ref(rows))).unwrap_or_default();
+            match vision_page(img, &hint) {
                 Ok((rows, table)) => {
                     out_pages.push(rows);
                     boxes.push(vec![]);
@@ -712,7 +739,10 @@ pub fn run(
                 Err(_) => engine = "rapidocr", // fall back for this and the remaining pages
             }
         }
-        let (rows, items) = if light_on_fallback { rapid_page(&enhance::light_only(img))? } else { rapid_page(img)? };
+        let (rows, items) = match local {
+            Some(read) => read,
+            None => local_read(img)?,
+        };
         out_pages.push(rows);
         boxes.push(items);
         tables.push(None);
@@ -726,6 +756,17 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vision_prompt_carries_the_ocr_hint() {
+        assert_eq!(vision_prompt(""), vision_base_prompt());
+        assert_eq!(vision_prompt("   "), vision_base_prompt());
+        let p = vision_prompt("Barcode | 9556001234567");
+        assert!(p.starts_with(&vision_base_prompt()));
+        assert!(p.contains("Barcode | 9556001234567") && p.contains("trust the image"));
+        let long = vision_prompt(&"x".repeat(50_000));
+        assert!(long.len() < vision_base_prompt().len() + MAX_HINT_CHARS + 1000);
+    }
 
     #[test]
     fn respace_restores_obvious_spaces() {
