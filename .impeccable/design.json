@@ -1,31 +1,33 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-28T17:00:00+08:00",
+  "generatedAt": "2026-12-02T18:00:00+08:00",
   "title": "Design System: Doc2Excel",
   "extensions": {
     "colorMeta": {
-      "ink": { "role": "primary", "displayName": "Midnight enamel" },
-      "porcelain": { "role": "neutral", "displayName": "Porcelain" },
-      "scarlet": { "role": "accent", "displayName": "Review line scarlet" },
-      "cobalt": { "role": "secondary", "displayName": "ERP cobalt" },
-      "amber": { "role": "tertiary", "displayName": "DynaMod amber" },
-      "green": { "role": "success", "displayName": "Excel green" }
+      "primary": { "role": "primary", "displayName": "Google Blue" },
+      "canvas": { "role": "neutral", "displayName": "Workspace canvas" },
+      "surface": { "role": "neutral", "displayName": "Surface" },
+      "primary-container": { "role": "secondary", "displayName": "Selected container" },
+      "red": { "role": "accent", "displayName": "Destructive red" },
+      "ok-text": { "role": "success", "displayName": "Confirmed green" }
     },
     "typographyMeta": {
       "review-data": { "displayName": "Review data", "purpose": "Recognised fields and line items, 1.5x the base size." },
       "ocr-text": { "displayName": "OCR text", "purpose": "Raw recognised text; monospace because it is data." }
     },
     "shadows": [
-      { "name": "pop", "value": "0 18px 40px -10px rgba(15,29,58,.45), 0 2px 6px rgba(15,29,58,.18)", "purpose": "Popovers, menus, photo toolbar." },
-      { "name": "dialog", "value": "0 30px 70px -20px rgba(15,29,58,.55), 0 4px 12px rgba(15,29,58,.18)", "purpose": "Modal dialogs." }
+      { "name": "level-1", "value": "0 1px 2px rgba(60,64,67,.12), 0 1px 3px 1px rgba(60,64,67,.06)", "purpose": "Primary buttons, selected station." },
+      { "name": "level-2", "value": "0 4px 12px rgba(60,64,67,.14), 0 1px 3px rgba(60,64,67,.08)", "purpose": "Photo sheet, hovered primary button." },
+      { "name": "pop", "value": "0 12px 28px -4px rgba(32,33,36,.28), 0 2px 6px rgba(32,33,36,.14)", "purpose": "Popovers, menus, photo toolbar." },
+      { "name": "dialog", "value": "0 24px 48px -12px rgba(32,33,36,.32), 0 4px 16px rgba(32,33,36,.12)", "purpose": "Modal dialogs." }
     ],
     "motion": [
-      { "name": "ease-out", "value": "cubic-bezier(0.23, 1, 0.32, 1)", "purpose": "Entering popovers, menus and dialogs (160-240ms); press feedback 140ms scale(0.97)." },
+      { "name": "ease-out", "value": "cubic-bezier(0.2, 0, 0, 1)", "purpose": "Entering popovers, menus and dialogs (160-240ms); press feedback 140ms scale(0.97)." },
       { "name": "toast", "value": "400ms ease", "purpose": "Toast enter from below." }
     ],
     "breakpoints": [
-      { "name": "compact", "value": "1220px" },
-      { "name": "captions", "value": "1480px" }
+      { "name": "compact", "value": "1300px" },
+      { "name": "tight", "value": "1440px" }
     ]
   },
   "components": [
@@ -35,7 +37,7 @@
       "refersTo": "button-primary",
       "description": "The one primary action per view, e.g. Confirm & next.",
       "html": "<button class=\"ds-btn-primary\">Confirm &amp; next</button>",
-      "css": ".ds-btn-primary{background:#d7372f;color:#fff;border:1px solid #d7372f;border-radius:8px;padding:11px 20px;font-weight:600;font-size:15px;cursor:pointer;transition:transform 140ms cubic-bezier(.23,1,.32,1),background-color 140ms ease}.ds-btn-primary:hover{background:#b92c25}.ds-btn-primary:active{transform:scale(.97)}.ds-btn-primary:focus-visible{outline:2px solid #2457c5;outline-offset:2px}"
+      "css": ".ds-btn-primary{background:#0b57d0;color:#fff;border:1px solid #0b57d0;border-radius:999px;padding:10px 22px;font-weight:600;font-size:14.5px;cursor:pointer;box-shadow:0 1px 2px rgba(60,64,67,.12),0 1px 3px 1px rgba(60,64,67,.06);transition:transform 140ms cubic-bezier(.2,0,0,1),background-color 140ms ease}.ds-btn-primary:hover{background:#0842a0}.ds-btn-primary:active{transform:scale(.97)}.ds-btn-primary:focus-visible{outline:2px solid #0b57d0;outline-offset:2px}"
     },
     {
       "name": "Secondary Button",
@@ -43,14 +45,14 @@
       "refersTo": "button-secondary",
       "description": "Everything that is not the primary action.",
       "html": "<button class=\"ds-btn\">Edit</button>",
-      "css": ".ds-btn{background:#fff;color:#14203b;border:1px solid #d6d1c2;border-radius:8px;padding:8px 14px;font-weight:600;font-size:14px;cursor:pointer}.ds-btn:hover{background:#f4f2ec;border-color:#c9c2ae}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:2px solid #2457c5;outline-offset:2px}"
+      "css": ".ds-btn{background:#fff;color:#1f1f1f;border:1px solid #e1e3e1;border-radius:999px;padding:8px 16px;font-weight:600;font-size:13.5px;cursor:pointer}.ds-btn:hover{background:#eef2f6;border-color:#c4c7c5}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:2px solid #0b57d0;outline-offset:2px}"
     },
     {
-      "name": "Line map station",
+      "name": "Station pills",
       "kind": "nav",
-      "description": "A station on the header line; current station is a double ring with a scarlet count.",
+      "description": "Processing stations in the header; the current one has a blue dot with a halo and a blue count.",
       "html": "<div class=\"ds-map\"><span class=\"ds-st\"><i></i>Read <b>1</b></span><span class=\"ds-st hot\"><i></i>Review <b>2</b></span></div>",
-      "css": ".ds-map{display:flex;gap:28px;background:#0f1d3a;color:#f7f5ef;padding:12px 16px;position:relative}.ds-st{display:flex;flex-direction:column;gap:5px;font-size:12.5px}.ds-st i{width:14px;height:14px;border-radius:50%;background:#f7f5ef;border:3px solid #d7372f;box-sizing:border-box}.ds-st b{background:rgba(247,245,239,.16);border-radius:9px;padding:0 6px;margin-left:4px}.ds-st.hot i{background:#0f1d3a;border-color:#f7f5ef;box-shadow:inset 0 0 0 3px #d7372f}.ds-st.hot b{background:#d7372f;color:#fff}"
+      "css": ".ds-map{display:inline-flex;gap:2px;background:#eef2f6;border-radius:999px;padding:3px}.ds-st{display:flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:13px;font-weight:600;color:#5f6368}.ds-st i{width:8px;height:8px;border-radius:50%;background:#c4c7c5}.ds-st b{background:#e4e9f0;border-radius:9px;padding:0 6px;font-size:11.5px}.ds-st.hot{color:#1f1f1f}.ds-st.hot i{background:#0b57d0;box-shadow:0 0 0 3px #d3e3fd}.ds-st.hot b{background:#0b57d0;color:#fff}"
     },
     {
       "name": "Tabs",
@@ -58,23 +60,31 @@
       "refersTo": "tab-active",
       "description": "Segmented Table / OCR text switch.",
       "html": "<div class=\"ds-tabs\"><button class=\"on\">Table</button><button>OCR text</button></div>",
-      "css": ".ds-tabs{display:inline-flex;background:#f7f5ef;border-radius:8px;padding:3px}.ds-tabs button{border:0;background:none;padding:6px 14px;border-radius:6px;font-weight:600;color:#5b6478}.ds-tabs .on{background:#0f1d3a;color:#f7f5ef}"
+      "css": ".ds-tabs{display:inline-flex;background:#eef2f6;border-radius:999px;padding:3px}.ds-tabs button{border:0;background:none;padding:6px 16px;border-radius:999px;font-weight:600;color:#5f6368}.ds-tabs .on{background:#fff;color:#041e49;box-shadow:0 1px 2px rgba(60,64,67,.12)}"
+    },
+    {
+      "name": "Inbox search",
+      "kind": "input",
+      "description": "Pill search box above the inbox; filters by title, file name, ref and amount.",
+      "html": "<label class=\"ds-search\"><input placeholder=\"Search bills, ref, or amount…\"></label>",
+      "css": ".ds-search{display:flex;background:#eef2f6;border:1px solid transparent;border-radius:999px;padding:5px 12px}.ds-search:focus-within{background:#fff;border-color:#0b57d0;box-shadow:0 0 0 3px rgba(11,87,208,.12)}.ds-search input{border:0;background:transparent;outline:none;font-size:13px;flex:1}"
     },
     {
       "name": "Settings field",
       "kind": "input",
       "description": "Labelled input in the settings dialog.",
       "html": "<label class=\"ds-f\"><span>Model</span><input value=\"deepseek-chat\"></label>",
-      "css": ".ds-f{display:grid;grid-template-columns:150px 1fr;gap:16px;align-items:center}.ds-f span{font-weight:600;font-size:13.5px}.ds-f input{height:40px;border:1px solid #d6d1c2;border-radius:8px;padding:0 12px;font-size:14.5px}.ds-f input:focus{outline:none;border-color:#2457c5;box-shadow:0 0 0 3px rgba(36,87,197,.18)}"
+      "css": ".ds-f{display:grid;grid-template-columns:150px 1fr;gap:16px;align-items:center}.ds-f span{font-weight:600;font-size:13.5px}.ds-f input{height:40px;border:1px solid #e1e3e1;border-radius:10px;padding:0 12px;font-size:14.5px}.ds-f input:focus{outline:none;border-color:#0b57d0;box-shadow:0 0 0 3px rgba(11,87,208,.12)}"
     }
   ],
   "narrative": {
-    "northStar": "Midnight Transit",
-    "overview": "The batch of bills is a rail line; each bill rides Read, Build, Review, Confirmed and branches to Excel, DynaMod or ERP. Work areas stay plain porcelain so the photo and the numbers lead.",
-    "keyCharacteristics": ["Slim midnight header drawn as the processing line", "Three work areas: inbox, photo, table", "Confirm & next as the one primary action", "Status by shape and colour"],
+    "northStar": "Workspace Desk",
+    "overview": "A calm Material 3 / Workspace desk: tonal surfaces, one Google Blue for action, pill stations for the batch. Work areas stay white so the photo and the numbers lead.",
+    "keyCharacteristics": ["Slim white header with pill stations and branch pills", "Three work areas: inbox, photo, table", "Confirm & next as the one primary action", "Status by shape and colour"],
     "rules": [
-      { "name": "One scarlet", "body": "Scarlet marks the review line and the single primary action in a view.", "section": "colors" },
-      { "name": "1.5x data", "body": "Recognised content on the review screen is set at 1.5x the base size.", "section": "typography" }
+      { "name": "One blue", "body": "Google Blue marks the single primary action in a view; selection uses the pale primary container.", "section": "colors" },
+      { "name": "1.5x data", "body": "Recognised content on the review screen is set at 1.5x the base size.", "section": "typography" },
+      { "name": "No native dialogs", "body": "Confirmations use the in-app dialog, never confirm() or alert().", "section": "components" }
     ],
     "dos": ["Do keep controls ordinary web controls", "Do honour prefers-reduced-motion"],
     "donts": ["Don't load fonts or scripts from the network", "Don't animate polling or keyboard actions"]

@@ -1,25 +1,34 @@
 ---
 name: Doc2Excel
-description: Midnight Transit — the batch of bills as a rail line, reviewed beside the photo.
+description: Workspace Desk — a calm Material 3 desk where the photo and the numbers lead.
 colors:
-  ink: "#0f1d3a"
-  ink-2: "#1a2a4d"
-  text: "#14203b"
-  muted: "#5b6478"
-  porcelain: "#f7f5ef"
-  paper: "#ffffff"
-  line: "#e3dfd3"
-  line-2: "#d6d1c2"
-  photo-ground: "#e4e0d4"
-  scarlet: "#d7372f"
-  scarlet-press: "#b92c25"
-  cobalt: "#2457c5"
-  amber: "#e9a300"
-  green: "#1f8a4c"
-  tint: "#eaf0fb"
+  canvas: "#f4f6f9"
+  surface: "#ffffff"
+  surface-low: "#f8fafc"
+  surface-high: "#eef2f6"
+  surface-highest: "#e4e9f0"
+  photo-ground: "#eaedf2"
+  text: "#1f1f1f"
+  muted: "#5f6368"
+  faint: "#80868b"
+  outline: "#c4c7c5"
+  outline-var: "#e1e3e1"
+  primary: "#0b57d0"
+  primary-hover: "#0842a0"
+  primary-container: "#d3e3fd"
+  on-primary-container: "#041e49"
+  inverse: "#202124"
+  red: "#d93025"
+  red-press: "#b3261e"
+  ok-bg: "#e6f4ea"
+  ok-text: "#137333"
+  warn-bg: "#fef7e0"
+  warn-text: "#b06000"
+  err-bg: "#fce8e6"
+  err-text: "#b3261e"
 typography:
   body:
-    fontFamily: "Atkinson Next, Segoe UI, Microsoft YaHei UI, sans-serif"
+    fontFamily: "Atkinson Next, Google Sans Text, Segoe UI, Microsoft YaHei UI, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.45
@@ -45,9 +54,10 @@ typography:
     lineHeight: 1.4
 rounded:
   sm: "6px"
-  md: "8px"
-  lg: "10px"
-  xl: "14px"
+  md: "10px"
+  lg: "16px"
+  xl: "24px"
+  pill: "999px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -56,57 +66,72 @@ spacing:
   xl: "28px"
 components:
   button-primary:
-    backgroundColor: "{colors.scarlet}"
-    textColor: "{colors.paper}"
-    rounded: "{rounded.md}"
-    padding: "8px 14px"
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.surface}"
+    rounded: "{rounded.pill}"
+    padding: "8px 16px"
   button-primary-hover:
-    backgroundColor: "{colors.scarlet-press}"
+    backgroundColor: "{colors.primary-hover}"
+  button-danger:
+    backgroundColor: "{colors.red}"
+    textColor: "{colors.surface}"
+    rounded: "{rounded.pill}"
   button-secondary:
-    backgroundColor: "{colors.paper}"
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
-    rounded: "{rounded.md}"
-    padding: "8px 14px"
+    rounded: "{rounded.pill}"
+    padding: "8px 16px"
   button-on:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.porcelain}"
+    backgroundColor: "{colors.primary-container}"
+    textColor: "{colors.on-primary-container}"
   shell:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.porcelain}"
-    height: "76px"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    height: "66px"
   inbox-row-open:
-    backgroundColor: "{colors.tint}"
+    backgroundColor: "{colors.primary-container}"
   tab-active:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.porcelain}"
-    rounded: "{rounded.sm}"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.on-primary-container}"
+    rounded: "{rounded.pill}"
+  floating-toolbar:
+    backgroundColor: "{colors.inverse}"
+    textColor: "{colors.surface}"
+    rounded: "{rounded.pill}"
 ---
 
 # Doc2Excel design system
 
 ## Overview
 
-A working tool for one person checking a handful of supplier bills a day. The
-whole batch is drawn as a rail line in a slim midnight header: Read, Build,
-Review, Confirmed, then branches to Excel, DynaMod and ERP, with a count at
-each station. Below it the desk is three work areas: the inbox, the original
-photo, and the recognised table. Confirm & next moves the bill one station on
-and opens the next. The world lends only type, palette, density and that one
-signature move; controls stay ordinary web controls.
+A working tool for one person checking a handful of supplier bills a day. A
+slim white header carries the batch as a row of pill stations — All, Read,
+Build, Review, Confirmed — with a count on each, then compact branch pills for
+Excel, DynaMod and ERP. Below it the desk is three work areas: the inbox, the
+original photo, and the recognised table. Confirm & next moves the bill one
+station on and opens the next. The look follows Google Material 3 / Workspace:
+tonal surfaces instead of hard lines, one blue for action, ordinary web
+controls.
 
 ## Colors
 
-Restrained: midnight ink frames the work, porcelain grounds it, and four line
-inks carry meaning only.
+Calm and light: surfaces separate areas by tone, Google Blue marks action, and
+semantic colours carry meaning only.
 
-- **ink** — the shell band, active tabs, the selection bar, popovers, toasts.
-- **porcelain / paper** — work areas; the photo sits on a darker photo-ground.
-- **scarlet** — the review line and the single primary action (Confirm & next,
-  Save, Update). Never decoration.
-- **cobalt** — ERP (sent) and links. **amber** — DynaMod. **green** — Excel and
-  confirmed, and the "totals add up" check.
-- Warnings use a pale amber ground with dark amber text; errors a pale red
-  ground with dark red text. Text on colour is tinted from that colour, never grey.
+- **canvas / surface** — the canvas is a light Workspace grey; work areas,
+  dialogs and cards are white; side panels and table headers use
+  surface-low / surface-high.
+- **primary (Google Blue)** — the single primary action in a view (Confirm &
+  next, Save, Update) and focus rings. Selected things (open inbox row, active
+  tab, current station, toggled filter) use primary-container with
+  on-primary-container text.
+- **inverse** — floating things that sit on the photo: the photo toolbar and
+  the toast.
+- **red** — destructive confirms only (Delete, Discard).
+- Status uses the Google semantic pairs: ok (confirmed, totals add up), warn
+  (needs check, missing key), err (failed). Text on colour is the pair's own
+  dark tone, never grey.
+- Branch dots: Excel green, DynaMod amber, ERP blue.
 
 ## Typography
 
@@ -118,40 +143,56 @@ OCR text stays monospace because it is data. Tabular figures for every number.
 
 ## Layout
 
-Header 76px (stations 15px, counts 13px; picker captions sit above their selects). Inbox 310px (272px under 1300px). Photo and result split by a
-draggable, keyboard-resizable divider (default 44%, 20-80%). Under 1300px the
-engine captions and branch labels hide (a missing-key warning always stays),
-the toolbars go icon-only and the next-bill hint hides. Minimum
-window 1000x640 has no horizontal overflow.
+Header 66px. Inbox 320px (280px under 1300px) with a search box and a "needs
+check" toggle under its heading. Photo and result split by a draggable,
+keyboard-resizable divider (default 44%, 20-80%). Under 1440px stations and
+pickers tighten; under 1300px picker captions hide (the missing-key chip always
+stays), branch pills shrink but stay, toolbars go icon-only and the next-bill
+hint hides. Minimum window 1000x640 has no horizontal overflow.
 
 ## Elevation & Depth
 
-Flat work areas separated by 1px lines. Only floating things cast shadows:
-the photo sheet, the photo toolbar, popovers, menus, dialogs, toasts — soft,
-offset downward, tinted with ink.
+Areas are told apart by surface tone first, 1px outline-var lines second.
+Shadows are Material levels: level 1 on primary buttons and the selected
+station, level 2 on the photo sheet, pop on popovers, menus and the floating
+toolbar, dialog on modals.
 
 ## Shapes
 
-Radius 6 (tabs, small chips), 8 (buttons, inputs, tables), 10 (toolbars,
-menus), 14 (dialogs, popovers). Stations are circles; the current station is a
-double ring. Status markers differ by shape as well as colour: ring = waiting
-for review, filled = done, dashed spinning ring = processing, triangle = error.
+Buttons, chips, tabs, search and toolbars are pills. Radius 10 for inputs,
+selects and cards, 16 for popovers and panels, 24 for dialogs. Status markers
+differ by shape as well as colour: ring = waiting for review, filled = done,
+dashed spinning ring = processing, triangle = error.
 
 ## Components
 
-- **Line map** (header): stations are buttons that filter the inbox.
-- **Inbox row**: checkbox, status marker, title + meta, amount, delete on hover.
+- **Station pills** (header): buttons that filter the inbox; the current
+  station has a blue dot with a primary-container halo.
+- **Inbox**: search (title, file name, ref, amount), "needs check" toggle
+  (errors, warnings, failed ERP sends), rows with checkbox, status marker,
+  title + meta, amount, delete on hover.
 - **Selection bar**: appears only when documents are ticked; Excel / DynaMod / ERP.
 - **Phone popover**: grows from the Phone button; QR, address picker, count.
-- **Review**: floating photo toolbar; Table / OCR text segmented tabs; header
-  fields as a grid of cells; proof line for totals; action bar with Edit,
-  Re-run menu, and Confirm & next naming the next bill.
-- **Settings**: section nav on ink with a status line per section; one form at a time.
+- **Review**: floating inverse photo toolbar (zoom out, zoom level — click for
+  100% — zoom in, fit width, view-only rotate, rotate and re-read left/right);
+  Table / OCR text pill tabs; header fields as a grid of cards; proof line for
+  totals; action bar with Edit, Re-run menu, and Confirm & next.
+- **Confirm dialog**: in-app replacement for `confirm()`; red action for
+  destructive choices with focus on Cancel; Esc and the scrim cancel.
+- **Settings**: section nav on surface-low with a status line per section; one
+  form at a time. The missing-key chip in the header opens it on AI.
+
+## Keyboard
+
+Ctrl+Enter confirms, Esc closes the top layer or leaves edit mode (asking
+first if there are changes), Ctrl+Z undoes a table change when the focused
+field itself has nothing to undo.
 
 ## Do's and Don'ts
 
-- Do keep scarlet for the one primary action per view.
+- Do keep Google Blue for the one primary action per view.
 - Do show status with shape and colour together.
+- Do use the in-app confirm dialog, never native `confirm()` / `alert()`.
 - Do keep motion to entering things (dialogs, popovers, menus, toasts) and
   press feedback; honour `prefers-reduced-motion`.
 - Don't animate polling updates, tab switches or keyboard actions.
