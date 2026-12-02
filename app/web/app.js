@@ -7,6 +7,8 @@ const ico = (id, cls = "") => `<svg class="i ${cls}"><use href="#i-${id}"/></svg
 let LANG = localStorage.getItem("lang") || null;
 let STATE = { docs: [] };
 let FILTER = "";              // station filter for the inbox ("" = all)
+let SEARCH = "";              // text search filter for the inbox
+let FILTER_ISSUES = false;    // quick toggle for errors / warnings
 const selected = new Set();
 const native = () => (window.pywebview && window.pywebview.api) || null;
 
@@ -20,6 +22,7 @@ function applyLang() {
   document.documentElement.lang = LANG;
   $$("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
   $$("[data-i18n-title]").forEach((el) => (el.title = t(el.dataset.i18nTitle)));
+  $$("[data-i18n-placeholder]").forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder)));
   $$("[data-i18n-aria]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nAria)));
   $("#btnLang").textContent = LANG === "zh" ? "EN" : "中文";
   renderChips();
@@ -41,6 +44,29 @@ function toast(msg, ms = 3500, action) {
   el.classList.remove("hidden");
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.add("hidden"), ms);
+}
+
+// In-app Material 3 confirmation dialog (replaces native browser confirm()).
+function confirmDialog({ title, message, confirmText, danger = false }) {
+  return new Promise((resolve) => {
+    const modal = $("#confirmModal"), okBtn = $("#confirmOk"), cancelBtn = $("#confirmCancel");
+    $("#confirmTitle").textContent = title || t("confirmTitle");
+    $("#confirmMsg").textContent = message || "";
+    okBtn.textContent = confirmText || t("confirmBtn");
+    okBtn.classList.toggle("danger", !!danger);
+    modal.classList.remove("hidden");
+    const done = (val) => {
+      modal.classList.add("hidden");
+      okBtn.onclick = cancelBtn.onclick = modal.onclick = null;
+      confirmDialog._cancel = null;
+      resolve(val);
+    };
+    confirmDialog._cancel = () => done(false);
+    okBtn.onclick = () => done(true);
+    cancelBtn.onclick = () => done(false);
+    modal.onclick = (e) => { if (e.target === modal) done(false); };
+    (danger ? cancelBtn : okBtn).focus();
+  });
 }
 
 // Per-launch key injected by the server; required on every /api call.
@@ -160,11 +186,26 @@ function renderChips() {
   if (!STATE.ai_mode) return;
   renderModePickers();
   const ai = $("#chipAi");
-  if (!STATE.llm_ready) { ai.textContent = t("engNoKey"); ai.className = "off"; }
-  else if (STATE.ai_mode === "online") { ai.textContent = STATE.llm_model || "LLM"; ai.className = ""; }
-  else { ai.textContent = t("engRules"); ai.className = ""; }
+  if (!STATE.llm_ready) {
+    ai.textContent = t("engNoKey");
+    ai.className = "off";
+    ai.title = t("clickToConfig");
+  } else if (STATE.ai_mode === "online") {
+    ai.textContent = STATE.llm_model || "LLM";
+    ai.className = "";
+    ai.removeAttribute("title");
+  } else {
+    ai.textContent = t("engRules");
+    ai.className = "";
+    ai.removeAttribute("title");
+  }
   $("#chipOcr").textContent = STATE.ocr_engine === "vision" ? t("engVision") : t("engLocal");
 }
+$("#chipAi").onclick = (e) => {
+  if (!e.currentTarget.classList.contains("off")) return;
+  e.preventDefault();
+  openSettings("ai");
+};
 
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
@@ -194,18 +235,14 @@ function renderMap() {
   // so polling never restarts an animation or eats a click.
   const sig = stations.map((x) => x[0] + ":" + x[1]).join("|") + "::" + dests.map((d) => d.id).join(",");
   if (sig !== renderMap.sig) {
-    const offs = { 1: [0], 2: [-1, 1], 3: [-1, 0, 1] }[dests.length] || dests.map((_, i) => i - (dests.length - 1) / 2);
-    const paths = [], labels = [];
-    dests.forEach((d, i) => {
-      const y = 9 + offs[i] * 15, ink = BRANCH[d.id] || BRANCH.other;
-      paths.push(offs[i] ? `<path d="M2 9 L17 ${y} H54" stroke="${ink[0]}" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`
-                         : `<path d="M2 9 H54" stroke="${ink[0]}" stroke-width="5" stroke-linecap="round"/>`);
-      labels.push(`<button class="br" data-st="d:${esc(d.id)}" style="top:${y - 9}px;color:${ink[1]}" title="${esc(t("filterHint"))}"></button>`);
+    const labels = dests.map((d) => {
+      const ink = BRANCH[d.id] || BRANCH.other;
+      return `<button class="br" data-st="d:${esc(d.id)}" style="--br-dot:${ink[0]}" title="${esc(t("filterHint"))}"></button>`;
     });
     $("#map").innerHTML = `<div class="stations">${stations.map(([k, label]) =>
       `<button class="station" data-st="${k}" title="${esc(t("filterHint"))}">
         <span class="ring"></span><span class="lab">${esc(label)} <span class="n"></span></span></button>`).join("")}</div>
-      <div class="branches"><svg width="60" height="56" viewBox="0 -16 60 56" aria-hidden="true">${paths.join("")}</svg>${labels.join("")}</div>`;
+      <div class="branches">${labels.join("")}</div>`;
     renderMap.sig = sig;
   }
   for (const [k, , c] of stations) {
@@ -300,11 +337,22 @@ function patchDocRow(row, d) {
   erp.classList.toggle("hidden", !d.erp_state);
   if (d.erp_message) erp.title = d.erp_message; else erp.removeAttribute("title");
 }
+function matchesSearch(d, q) {
+  if (!q) return true;
+  const hay = [d.title, d.name, d.ref, d.total].filter(Boolean).join(" ").toLowerCase();
+  return hay.includes(q);
+}
+function hasIssue(d) {
+  return d.status === "error" || !!d.warning || d.erp_state === "failed";
+}
 function renderDocs() {
   const all = STATE.docs || [];
   for (const id of [...selected]) if (!all.some((d) => d.id === id && d.status === "ready")) selected.delete(id);
-  const docs = FILTER.startsWith("d:") ? all.filter((d) => delivered(d, FILTER.slice(2)))
+  const q = SEARCH.trim().toLowerCase();
+  let docs = FILTER.startsWith("d:") ? all.filter((d) => delivered(d, FILTER.slice(2)))
     : FILTER ? all.filter((d) => stationOf(d) === FILTER) : all;
+  if (FILTER_ISSUES) docs = docs.filter(hasIssue);
+  if (q) docs = docs.filter((d) => matchesSearch(d, q));
   const list = $("#docList");
   const shown = new Set(docs.map((d) => d.id));
   for (const [id, row] of docRows) if (!shown.has(id)) { row.remove(); docRows.delete(id); }
@@ -325,6 +373,23 @@ function renderDocs() {
   emptyMsg.textContent = all.length ? t("inboxEmptyFilter") : t("inboxEmpty");
   renderSelBar();
 }
+$("#inboxSearch").addEventListener("input", (e) => {
+  SEARCH = e.target.value;
+  $("#inboxSearchClear").classList.toggle("hidden", !SEARCH);
+  renderDocs();
+});
+$("#inboxSearchClear").onclick = () => {
+  SEARCH = "";
+  $("#inboxSearch").value = "";
+  $("#inboxSearchClear").classList.add("hidden");
+  $("#inboxSearch").focus();
+  renderDocs();
+};
+$("#filterIssues").onclick = (e) => {
+  FILTER_ISSUES = !FILTER_ISSUES;
+  e.currentTarget.setAttribute("aria-pressed", String(FILTER_ISSUES));
+  renderDocs();
+};
 function renderSelBar() {
   const n = selected.size;
   $("#selBar").classList.toggle("hidden", !n);
@@ -344,7 +409,8 @@ $("#docList").addEventListener("click", async (e) => {
     return;
   }
   if (e.target.closest("[data-act=del]")) {
-    if (!confirm(t("deleteAsk"))) return;
+    const ok = await confirmDialog({ title: t("confirmDeleteTitle"), message: t("deleteAsk"), confirmText: t("deleteBtn"), danger: true });
+    if (!ok) return;
     await api(`/api/doc/${id}`, { method: "DELETE" });
     selected.delete(id);
     if (RV.doc && RV.doc.id === id) { RV.doc = null; RV.editing = false; }
@@ -354,7 +420,10 @@ $("#docList").addEventListener("click", async (e) => {
   const d = STATE.docs.find((x) => x.id === id);
   if (!d) return;
   if (d.status === "ready" || d.status === "error") {
-    if (RV.editing && RV.undo.length && !confirm(t("unsaved"))) return;
+    if (RV.editing && RV.undo.length) {
+      const ok = await confirmDialog({ title: t("confirmUnsavedTitle"), message: t("unsaved"), confirmText: t("discardBtn"), danger: true });
+      if (!ok) return;
+    }
     await openReview(id);
     renderAll();
   } else toast(t("stillReading"));
@@ -577,7 +646,7 @@ $("#dmPickOut").onclick = async () => {
 };
 
 // ---------------- review / edit ----------------
-const RV = { doc: null, draft: null, undo: [], editing: false, page: 0, zoom: 1, loading: false };
+const RV = { doc: null, draft: null, undo: [], editing: false, page: 0, zoom: 1, viewRot: 0, loading: false };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 async function openReview(id, keepPage) {
@@ -590,7 +659,7 @@ async function openReview(id, keepPage) {
     RV.undo = [];
     RV.editing = false;
     if (!keepPage || !sameDoc) {
-      RV.page = 0; RV.zoom = 1;
+      RV.page = 0; RV.zoom = 1; RV.viewRot = 0;
       // a new bill starts at its top-left corner, on both sides
       for (const el of [$("#imgWrap"), $("#tabTable"), $("#tabText")]) el.scrollTo(0, 0);
     }
@@ -714,7 +783,10 @@ function snapshot() {
 
 // One undo step per field: the first change after a field gets focus saves the table as it was.
 let lastEdited = null;
-$("#tabTable").addEventListener("focusin", () => { lastEdited = null; });
+$("#tabTable").addEventListener("focusin", (e) => {
+  lastEdited = null;
+  if (e.target.tagName === "INPUT") e.target._focusVal = e.target.value;
+});
 $("#tabTable").addEventListener("input", (e) => {
   if (!RV.editing) return;
   const el = e.target;
@@ -806,13 +878,22 @@ async function redo(kind) {
 $("#rvRedoAi").onclick = () => redo("ai");
 $("#rvRedoOcr").onclick = () => redo("full");
 
-const anyModalOpen = () => !$("#settings").classList.contains("hidden") || !$("#dmResult").classList.contains("hidden");
-document.addEventListener("keydown", (e) => {
+const anyModalOpen = () => !$("#settings").classList.contains("hidden") || !$("#dmResult").classList.contains("hidden") || !$("#confirmModal").classList.contains("hidden");
+document.addEventListener("keydown", async (e) => {
   if (e.key === "Escape") {
+    if (!$("#confirmModal").classList.contains("hidden")) { confirmDialog._cancel?.(); return; }
     if (!$("#rerunMenu").classList.contains("hidden")) return setRerun(false);
     if (!$("#phonePop").classList.contains("hidden")) return setPhonePop(false);
     if (!$("#dmResult").classList.contains("hidden")) return $("#dmResult").classList.add("hidden");
     if (!$("#settings").classList.contains("hidden")) return $("#settings").classList.add("hidden");
+    if (RV.editing) {
+      if (RV.undo.length) {
+        const ok = await confirmDialog({ title: t("confirmUnsavedTitle"), message: t("unsaved"), confirmText: t("discardBtn"), danger: true });
+        if (!ok) return;
+      }
+      $("#rvCancel").click();
+      return;
+    }
     return;
   }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && RV.doc && !anyModalOpen() && !$("#review").classList.contains("hidden")) {
@@ -820,24 +901,38 @@ document.addEventListener("keydown", (e) => {
     $("#rvConfirm").click();
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key === "z" && RV.editing && document.activeElement?.tagName !== "INPUT") { e.preventDefault(); $("#rvUndo").click(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && RV.editing && RV.undo.length) {
+    const ae = document.activeElement;
+    if (ae?.tagName !== "INPUT" || ae.value === ae._focusVal) {
+      e.preventDefault();
+      $("#rvUndo").click();
+    }
+  }
 });
 $("#rvPages").addEventListener("click", (e) => { const p = e.target.dataset.p; if (p !== undefined) { RV.page = +p; renderReview(); } });
 async function rotateDoc(deg) {
   const d = RV.doc;
   if (!d || RV.editing) return;
-  if ((d.confirmed || JSON.stringify(RV.draft) !== JSON.stringify(d.table || RV.draft)) && !confirm(t("rotateConfirm"))) return;
+  if (d.confirmed || JSON.stringify(RV.draft) !== JSON.stringify(d.table || RV.draft)) {
+    const ok = await confirmDialog({ title: t("confirmRotateTitle"), message: t("rotateConfirm"), confirmText: t("confirmBtn") });
+    if (!ok) return;
+  }
   try {
     await api(`/api/doc/${d.id}/rotate`, { method: "POST", body: JSON.stringify({ deg }) });
   } catch (e) {
     return toast(String(e.message || e), 5000);
   }
+  RV.viewRot = 0;
   toast(t("rotating"), 4000);
   await openReview(d.id, true);   // shows the turned image now; the table follows when re-read
   refresh();
 }
 $("#rotLeft").onclick = () => rotateDoc(-90);
 $("#rotRight").onclick = () => rotateDoc(90);
+$("#rotPreview").onclick = () => {
+  RV.viewRot = (RV.viewRot + 90) % 360;
+  applyZoom();
+};
 
 // Divider between photo and result: drag (or arrow keys) to change the split, double-click to reset.
 (() => {
@@ -874,8 +969,23 @@ $("#rotRight").onclick = () => rotateDoc(90);
 })();
 
 function applyZoom() {
-  const wrap = $("#imgWrap");
-  $("#rvImg").style.width = RV.zoom * 100 + "%";
+  const wrap = $("#imgWrap"), img = $("#rvImg");
+  const side = RV.viewRot === 90 || RV.viewRot === 270;
+  if (side && img.naturalWidth && img.naturalHeight) {
+    // A quarter turn swaps width and height. Size the image so its turned width
+    // matches the zoom, pin the turn to the top-left corner (nothing is pushed
+    // above or left of the scroll area), and reserve the turned height below.
+    const avail = wrap.clientWidth - 40;                     // .img-wrap side padding
+    const h = RV.zoom * avail, w = h * img.naturalWidth / img.naturalHeight;
+    img.style.width = w + "px";
+    img.style.transformOrigin = "top left";
+    img.style.transform = RV.viewRot === 90 ? "rotate(90deg) translateY(-100%)" : "rotate(270deg) translateX(-100%)";
+    img.style.margin = `0 0 ${w - h}px ${Math.max(0, (avail - h) / 2)}px`;
+  } else {
+    img.style.width = RV.zoom * 100 + "%";
+    img.style.transformOrigin = img.style.margin = "";
+    img.style.transform = RV.viewRot === 180 ? "rotate(180deg)" : "";
+  }
   $("#zoomLevel").textContent = Math.round(RV.zoom * 100) + "%";
   wrap.classList.toggle("can-pan", wrap.scrollWidth > wrap.clientWidth || wrap.scrollHeight > wrap.clientHeight);
 }
@@ -894,6 +1004,12 @@ function setZoom(z, ax, ay) {
 }
 $("#zoomIn").onclick = () => setZoom(RV.zoom * 1.25);
 $("#zoomOut").onclick = () => setZoom(RV.zoom / 1.25);
+$("#zoomLevel").onclick = () => setZoom(1);
+$("#zoomFit").onclick = () => {
+  RV.zoom = 1;
+  applyZoom();
+  $("#imgWrap").scrollTo(0, 0);
+};
 (() => {
   const wrap = $("#imgWrap"), img = $("#rvImg");
   const at = (e) => { const r = wrap.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -1022,7 +1138,7 @@ function sectionStates(s) {
   put("#secDmState", s.DYNAMOD_WORKBOOK ? t("setDmOn") : t("setDmOff"), s.DYNAMOD_WORKBOOK ? "ok" : "");
   put("#secVerState", STATE.version || "");
 }
-$("#btnSettings").onclick = async () => {
+async function openSettings(sec = "ai") {
   const s = await api("/api/settings");
   const dlg = $("#settings");
   dlg.querySelectorAll("[name]").forEach((el) => {
@@ -1039,9 +1155,10 @@ $("#btnSettings").onclick = async () => {
   $("#checkResult").textContent = "";
   $("#erpTestResult").textContent = "";
   sectionStates(s);
-  showSection("ai");
+  showSection(sec);
   dlg.classList.remove("hidden");
-};
+}
+$("#btnSettings").onclick = () => openSettings("ai");
 $("#setCancel").onclick = () => $("#settings").classList.add("hidden");
 $("#settings").addEventListener("click", (e) => { if (e.target.id === "settings") $("#settings").classList.add("hidden"); });
 $("#dmResult").addEventListener("click", (e) => { if (e.target.id === "dmResult") $("#dmResult").classList.add("hidden"); });

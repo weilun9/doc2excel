@@ -33,6 +33,9 @@
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></symbol>
+  <symbol id="i-rotview" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 1-7.4 5"/><path d="M4 4v5h5"/><circle cx="12" cy="12" r="2"/></symbol>
 </defs></svg>
 
 <header class="top">
@@ -73,6 +76,14 @@
       <span id="inboxCount" class="muted"></span>
       <span class="spacer"></span>
       <button class="chip hidden" id="filterChip"><span id="filterName"></span><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="inbox-tools">
+      <div class="search-box">
+        <svg class="i sm"><use href="#i-search"/></svg>
+        <input id="inboxSearch" type="search" data-i18n-placeholder="searchPlaceholder" autocomplete="off">
+        <button class="search-clear hidden" id="inboxSearchClear" type="button" data-i18n-title="searchClear"><svg class="i sm"><use href="#i-x"/></svg></button>
+      </div>
+      <button class="chip filter-toggle" id="filterIssues" type="button" aria-pressed="false" data-i18n="filterIssues"></button>
     </div>
     <p id="inboxEmpty" class="inbox-empty" data-i18n="inboxEmpty"></p>
     <div id="docList" class="doc-list" role="listbox"></div>
@@ -154,9 +165,11 @@
         <div class="photo-bar" role="toolbar">
           <span id="rvPages" class="pages"></span>
           <button class="tool" id="zoomOut" data-i18n-title="zoomOut"><svg class="i"><use href="#i-zout"/></svg></button>
-          <span id="zoomLevel" class="zoom-level">100%</span>
+          <button class="tool zoom-level" id="zoomLevel" type="button" data-i18n-title="zoomReset">100%</button>
           <button class="tool" id="zoomIn" data-i18n-title="zoomIn"><svg class="i"><use href="#i-zin"/></svg></button>
+          <button class="tool" id="zoomFit" type="button" data-i18n-title="zoomFit"><svg class="i"><use href="#i-fit"/></svg></button>
           <span class="bar-sep"></span>
+          <button class="tool" id="rotPreview" type="button" data-i18n-title="rotPreview"><svg class="i"><use href="#i-rotview"/></svg></button>
           <button class="tool" id="rotLeft" data-i18n-title="rotLeft"><svg class="i"><use href="#i-rotl"/></svg></button>
           <button class="tool" id="rotRight" data-i18n-title="rotRight"><svg class="i"><use href="#i-rotr"/></svg></button>
         </div>
@@ -301,6 +314,19 @@
       <button class="btn" id="dmOpenWb" data-i18n="dmOpenWb"></button>
       <button class="btn" id="dmOpenDir" data-i18n="dmOpenDir"></button>
       <button class="btn primary" id="dmClose" data-i18n="close"></button>
+    </div>
+  </div>
+</div>
+
+<!-- in-app confirm -->
+<div id="confirmModal" class="modal hidden">
+  <div class="dialog confirm-dlg" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMsg">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmMsg" class="confirm-msg"></p>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button class="btn" id="confirmCancel" type="button" data-i18n="cancel"></button>
+      <button class="btn primary" id="confirmOk" type="button"></button>
     </div>
   </div>
 </div>
