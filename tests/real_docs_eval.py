@@ -8,7 +8,7 @@ and OCR engine (local, plus vision when one is set up) and reports how many
 lines got the right barcode, quantity, unit price and line total.
 
     .venv\\Scripts\\python tests\\real_docs_eval.py            # local OCR
-    .venv\\Scripts\\python tests\\real_docs_eval.py --vision   # also the vision model in Settings
+    .venv\\Scripts\\python tests\\real_docs_eval.py --vision   # also the vision model in Settings, alone ("vision") and with the local OCR text as reference ("vision+ocr", what the app does)
     .venv\\Scripts\\python tests\\real_docs_eval.py --rust     # also the Rust build (rust/target/release)
 """
 from __future__ import annotations
@@ -88,6 +88,9 @@ def read(path: Path, enhance_on: bool, engine: str) -> list[str]:
     for img in pages:
         if engine == "vision":
             rows, _ = ocr.vision_page(img)
+        elif engine == "vision+ocr":  # what the app does: local OCR text as the vision model's reference
+            local_rows, _ = ocr.rapid_page(img)
+            rows, _ = ocr.vision_page(img, ocr.rows_to_text([local_rows]))
         else:
             rows, _ = ocr.rapid_page(img)
         out += [" | ".join(r) for r in rows]
@@ -97,7 +100,7 @@ def read(path: Path, enhance_on: bool, engine: str) -> list[str]:
 def main():
     want_vision = "--vision" in sys.argv
     config.load()
-    engines = ["local"] + (["vision"] if want_vision and llm.vision_ready() else [])
+    engines = ["local"] + (["vision", "vision+ocr"] if want_vision and llm.vision_ready() else [])
     if "--rust" in sys.argv:
         engines.append("rust")
     if want_vision and "vision" not in engines:
@@ -118,25 +121,25 @@ def main():
         out_of = {"barcode": sum(1 for g in truth["lines"] if g.get("barcode")), "qty": n, "price": n,
                   "total": n, "header": len(truth["header"])}
         print(f"\n{js.stem}: {n} lines")
-        print(f"  {'engine':8} {'clean-up':9}" + "".join(f"{k:>9}" for k in keys))
+        print(f"  {'engine':10} {'clean-up':9}" + "".join(f"{k:>9}" for k in keys))
         for eng in engines:
             for on in (False, True):
                 try:
                     r = score(read(photo, on, eng), truth)
                 except llm.LLMError as e:
-                    print(f"  {eng:8} {'on' if on else 'off':9} failed: {e}")
+                    print(f"  {eng:10} {'on' if on else 'off':9} failed: {e}")
                     continue
                 g = grand.setdefault((eng, on), {k: [0, 0] for k in keys})
                 for k in keys:
                     g[k][0] += r[k]; g[k][1] += out_of[k]
-                print(f"  {eng:8} {'on' if on else 'off':9}" + "".join(f"{r[k]:>6}/{out_of[k]:<2}" for k in keys))
+                print(f"  {eng:10} {'on' if on else 'off':9}" + "".join(f"{r[k]:>6}/{out_of[k]:<2}" for k in keys))
     if not grand:
         print("\nNo real documents with photos yet.")
         return
     print(f"\nALL DOCUMENTS")
-    print(f"  {'engine':8} {'clean-up':9}" + "".join(f"{k:>9}" for k in keys))
+    print(f"  {'engine':10} {'clean-up':9}" + "".join(f"{k:>9}" for k in keys))
     for (eng, on), g in grand.items():
-        print(f"  {eng:8} {'on' if on else 'off':9}" + "".join(f"{g[k][0]:>6}/{g[k][1]:<2}" for k in keys))
+        print(f"  {eng:10} {'on' if on else 'off':9}" + "".join(f"{g[k][0]:>6}/{g[k][1]:<2}" for k in keys))
 
 
 if __name__ == "__main__":
