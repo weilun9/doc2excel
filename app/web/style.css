@@ -491,7 +491,11 @@ table.grid { border-collapse: collapse; width: 100%; font-variant-numeric: tabul
 .hint-line svg.i { width: 16px; height: 16px; }
 
 .action-bar { display: flex; align-items: center; gap: 8px; padding: 12px 18px 12px 22px; background: var(--surface-low); border-top: 1px solid var(--outline-var); user-select: none; }
-.next-hint { text-align: right; font-size: 11.5px; color: var(--muted); line-height: 1.3; margin-right: 4px; }
+.next-hint { text-align: right; font-size: 11.5px; color: var(--muted); line-height: 1.3; margin-right: 4px; min-width: 0; flex: 0 1 auto; white-space: nowrap; }
+/* The hint gives way first: it shrinks, then hides, so Confirm & next always fits the result pane. */
+.pane.result { container-type: inline-size; }
+@container (max-width: 640px) { .next-hint { display: none; } }
+.action-bar > .btn { flex-shrink: 0; }
 .next-hint b { display: block; font-size: 13px; color: var(--text); max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu-wrap { position: relative; }
 .menu {
