@@ -279,7 +279,7 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; cursor: pointer; bo
 .chip {
   display: inline-flex; align-items: center; gap: 4px; border: 0;
   background: var(--surface-high); border-radius: var(--r-chip); padding: 4px 9px;
-  font-size: 12px; font-weight: 600; cursor: pointer; color: var(--text);
+  font-size: 12px; font-weight: 600; cursor: pointer; color: var(--text); white-space: nowrap; flex-shrink: 0;
   transition: background-color 140ms ease, transform 140ms var(--ease-spring);
 }
 .chip:active { transform: scale(0.95); }
