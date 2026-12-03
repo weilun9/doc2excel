@@ -64,6 +64,9 @@
 
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   font-feature-settings: "cv05" 1, "cv08" 1;
+  /* every number in the interface is tabular: counts, amounts, zoom and
+     progress keep their width as they change, and columns line up */
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   color-scheme: light;
   accent-color: var(--primary);
@@ -77,6 +80,14 @@
 html, body { margin: 0; height: 100%; background: var(--canvas); color: var(--text); font-size: 14px; }
 body { display: flex; flex-direction: column; overflow: hidden; }
 button, select, input { font: inherit; color: inherit; }
+/* headings break into lines of even length; paragraphs avoid a lone last word */
+h1, h2, h3, .title-input, .doc-title, .check-line span, .next-hint { text-wrap: balance; }
+p, .hint, .toast, .inbox-empty { text-wrap: pretty; }
+/* read by screen readers, never seen */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
 .sprite { position: absolute; }
 .hidden { display: none !important; }
 .spacer { flex: 1; }
@@ -534,6 +545,12 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; cursor: pointer; bo
   animation: stagger-pop 220ms var(--ease-spring) backwards;
   animation-delay: calc(var(--i, 0) * 20ms);
 }
+/* staggered entrances: the bill's table rows, the inbox on first load, the empty desk */
+.grid.stagger-in tr { animation: stagger-pop 220ms var(--ease-spring) backwards; animation-delay: calc(var(--i, 0) * 18ms); }
+.doc-list.stagger-in .doc { animation: stagger-pop 260ms var(--ease-spring) backwards; animation-delay: calc(var(--i, 0) * 28ms); }
+.empty.stagger-in .empty-phone, .empty.stagger-in .empty-ways > * {
+  animation: stagger-pop 300ms var(--ease-spring) backwards; animation-delay: calc(var(--i, 0) * 45ms);
+}
 @keyframes stagger-pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .fcell input { display: block; width: 100%; border: 0; background: transparent; padding: 0; outline: none; text-overflow: ellipsis; }
 .fcell .k { font-size: 11.5px; font-weight: 600; color: var(--muted); }
@@ -695,7 +712,8 @@ table.grid { border-collapse: collapse; width: 100%; font-variant-numeric: tabul
 
 @media (prefers-reduced-motion: reduce) {
   .btn:active:not(:disabled), .tool:active:not(:disabled) { transform: none; }
-  .mk.busy, .mk.busy::after, .img-wrap img.loading, .fields.stagger-in .fcell, .check-line.pulse, .tab-body.match-cut, .doc.arrive { animation: none; }
+  .mk.busy, .mk.busy::after, .img-wrap img.loading, .fields.stagger-in .fcell, .grid.stagger-in tr, .doc-list.stagger-in .doc,
+  .empty.stagger-in .empty-phone, .empty.stagger-in .empty-ways > *, .check-line.pulse, .tab-body.match-cut, .doc.arrive { animation: none; }
   .slider.ready, .desk, .search-clear, .sel-bar { transition: none; }
   .sel-bar.hidden, .search-clear.hidden { transform: none; }
   .modal > *, .pop, .menu, .desk { transform: none !important; filter: none !important; }

@@ -47,6 +47,24 @@ function toast(msg, ms = 3500, action) {
   toast._t = setTimeout(() => el.classList.add("hidden"), ms);
 }
 
+// Tell screen-reader users what changed without moving focus (polite live region).
+// Clearing first makes the same sentence read again. Changes within 250 ms are
+// read together, and of one kind (e.g. a search count while typing) only the last.
+function announce(msg, kind = msg) {
+  const el = $("#announcer");
+  if (!el || !msg) return;
+  const q = (announce.queue ||= new Map());
+  q.delete(kind);
+  q.set(kind, msg);
+  clearTimeout(announce._t);
+  announce._t = setTimeout(() => {
+    const text = [...q.values()].slice(-3).join(" ");
+    q.clear();
+    el.textContent = "";
+    setTimeout(() => { el.textContent = text; }, 60);
+  }, 250);
+}
+
 // In-app Material 3 confirmation dialog (replaces native browser confirm()).
 function confirmDialog({ title, message, confirmText, danger = false }) {
   return new Promise((resolve) => {
@@ -178,6 +196,8 @@ async function refresh() {
   }
   const pc = $("#phoneCount");
   pc.textContent = STATE.phone_uploads ? t("phoneCount", { n: STATE.phone_uploads }) : "";
+  if ((STATE.phone_uploads || 0) > (refresh.phoneSeen ?? STATE.phone_uploads ?? 0)) announce(t("srPhoneNew"));
+  refresh.phoneSeen = STATE.phone_uploads || 0;
   pc.classList.toggle("hidden", !STATE.phone_uploads);
   $("#watchPath").textContent = $("#emptyWatch").textContent = STATE.watch_dir || "—";
   renderChips();
@@ -405,12 +425,14 @@ function renderDocs() {
   const shown = new Set(docs.map((d) => d.id));
   for (const [id, row] of docRows) if (!shown.has(id)) { row.remove(); docRows.delete(id); }
   let cursor = list.firstElementChild;
-  for (const d of docs) {
+  const firstLoad = !renderDocs.known && docs.length > 0;
+  for (const [i, d] of docs.entries()) {
     let row = docRows.get(d.id);
     if (!row) {
       row = createDocRow(d.id);
       docRows.set(d.id, row);
       // only documents that just arrived slide in; rows coming back from a filter appear at once
+      if (firstLoad) row.style.setProperty("--i", Math.min(i, 12));
       if (renderDocs.known && !renderDocs.known.has(d.id)) {
         row.classList.add("arrive");
         row.addEventListener("animationend", () => row.classList.remove("arrive"), { once: true });
@@ -420,7 +442,20 @@ function renderDocs() {
     if (row !== cursor) list.insertBefore(row, cursor);
     else cursor = cursor.nextElementSibling;
   }
+  if (firstLoad) playOnce(list, "stagger-in", 600 + 28 * Math.min(docs.length, 12));
   renderDocs.known = new Set(all.map((d) => d.id));
+  // reading finished or failed since the last poll
+  const was = renderDocs.status || new Map();
+  for (const d of all) {
+    const before = was.get(d.id);
+    if (before && isBusy({ status: before }) && d.status === "ready") announce(t("srDocReady", { name: d.title || d.name }));
+    if (before && before !== "error" && d.status === "error") announce(t("srDocError", { name: d.name }));
+  }
+  renderDocs.status = new Map(all.map((d) => [d.id, d.status]));
+  // how many bills a search or filter leaves (said once typing pauses)
+  const view = `${q}|${FILTER}|${FILTER_ISSUES}`;
+  if (renderDocs.view !== undefined && view !== renderDocs.view) announce(t("srShown", { n: docs.length }), "shown");
+  renderDocs.view = view;
   const ready = all.filter((d) => d.status === "ready");
   $("#selAll").checked = ready.length > 0 && ready.every((d) => selected.has(d.id));
   $("#selAll").disabled = !ready.length;
@@ -451,6 +486,8 @@ function renderSelBar() {
   const n = selected.size;
   $("#selBar").classList.toggle("hidden", !n);
   $("#selCount").textContent = t("selCount", { n });
+  if (renderSelBar.n !== undefined && n !== renderSelBar.n) announce(n ? t("selCount", { n }) : t("srSelNone"), "sel");
+  renderSelBar.n = n;
   $("#btnErpAll").disabled = !STATE.erp_ready;
   $("#btnErpAll").title = STATE.erp_ready ? "" : t("erpNotSet");
   $("#btnDm").disabled = !native();
@@ -517,7 +554,12 @@ $("#selAll").addEventListener("change", (e) => {
 function renderWork() {
   const docs = STATE.docs || [];
   const view = !docs.length ? "empty" : RV.doc ? "review" : "idle";
+  const emptyWas = !$("#empty").classList.contains("hidden");
   $("#empty").classList.toggle("hidden", view !== "empty");
+  if (view === "empty" && !emptyWas) {
+    $("#empty").querySelectorAll(".empty-phone, .empty-ways > *").forEach((el, i) => el.style.setProperty("--i", i));
+    playOnce($("#empty"), "stagger-in", 900);
+  }
   $("#idle").classList.toggle("hidden", view !== "idle");
   $("#review").classList.toggle("hidden", view !== "review");
   if (view === "idle") {
@@ -749,6 +791,7 @@ async function openReview(id, keepPage) {
     if (!sameDoc) {
       playOnce($("#tabTable"), "match-cut", 200);
       playOnce($("#fieldsGrid"), "stagger-in", 240 + 20 * RV.draft.fields.length);
+      playOnce($("#itemsGrid"), "stagger-in", 240 + 18 * Math.min(RV.draft.rows.length + 1, 16));
     }
   } finally {
     RV.loading = false;
@@ -836,10 +879,14 @@ function renderCheck() {
   box.classList.remove("hidden");
   box.classList.toggle("bad", !ok);
   // the totals just came to agree while editing this bill: one green pulse
-  if (ok && renderCheck.prev && renderCheck.prev.id === id && renderCheck.prev.ok === false) playOnce(box, "pulse", 560);
+  const prevId = renderCheck.prev && renderCheck.prev.id, prevOk = renderCheck.prev ? renderCheck.prev.ok : null;
+  if (ok && prevId === id && prevOk === false) playOnce(box, "pulse", 560);
   renderCheck.prev = { id, ok };
   box.querySelector("use").setAttribute("href", ok ? "#i-check" : "#i-alert");
-  box.querySelector("span").textContent = ok ? t("checkOk", { t: total.toFixed(2) }) : t("checkBad", { s: sum.toFixed(2), t: total.toFixed(2) });
+  const said = ok ? t("checkOk", { t: total.toFixed(2) }) : t("checkBad", { s: sum.toFixed(2), t: total.toFixed(2) });
+  box.querySelector("span").textContent = said;
+  // read out only when the result flips while editing, not on every bill opened
+  if (prevOk !== null && prevId === id && prevOk !== ok) announce(said, "check");
 }
 
 function renderGrids() {
@@ -863,7 +910,7 @@ function renderGrids() {
   };
   $("#itemsGrid").innerHTML =
     `<tr><th class="rn">#</th>${tb.columns.map((c, j) => `<th style="min-width:${width(j)}ch"><div class="th"><input data-col="${j}" value="${esc(c)}" ${ro}><button class="x edit-only" data-delc="${j}" title="${esc(t("del"))}">${ico("x")}</button></div></th>`).join("")}<th class="edit-only"></th></tr>` +
-    tb.rows.map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((v, j) => `<td class="${numeric[j] ? "num" : ""}"><input data-r="${i}" data-c="${j}" value="${esc(v)}" ${ro}></td>`).join("")}<td class="edit-only"><button class="x" data-delr="${i}" title="${esc(t("del"))}">${ico("x")}</button></td></tr>`).join("");
+    tb.rows.map((r, i) => `<tr style="--i:${Math.min(i + 1, 15)}"><td class="rn">${i + 1}</td>${r.map((v, j) => `<td class="${numeric[j] ? "num" : ""}"><input data-r="${i}" data-c="${j}" value="${esc(v)}" ${ro}></td>`).join("")}<td class="edit-only"><button class="x" data-delr="${i}" title="${esc(t("del"))}">${ico("x")}</button></td></tr>`).join("");
 }
 
 function snapshot() {
