@@ -128,7 +128,7 @@ window.I18N = {
     keyKeep: "留空 = 保留原来的 key", keyNotSet: "（未设置）",
     // ---- Google Material 3 UX upgrades ----
     searchPlaceholder: "搜索单据名称、编号或金额…",
-    searchClear: "清除搜索",
+    searchClear: "清除搜索", searchOpen: "搜索单据（Ctrl+F）",
     filterIssues: "仅看异常/待核对",
     zoomReset: "点击重置为 100%",
     zoomFit: "适应宽度",
@@ -272,7 +272,7 @@ window.I18N = {
     keyKeep: "Leave blank to keep the current key", keyNotSet: "(not set)",
     // ---- Google Material 3 UX upgrades ----
     searchPlaceholder: "Search bills, ref, or amount…",
-    searchClear: "Clear search",
+    searchClear: "Clear search", searchOpen: "Search documents (Ctrl+F)",
     filterIssues: "Needs check",
     zoomReset: "Click to reset to 100%",
     zoomFit: "Fit to width",

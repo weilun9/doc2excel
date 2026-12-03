@@ -103,8 +103,9 @@ components:
 ## Overview
 
 A working tool for one person checking a handful of supplier bills a day. A
-slim frosted header carries the batch as a segmented control — All, Read,
-Build, Review, Confirmed — with a count on each, then small branch chips for
+slim frosted header carries the batch as a row of stations — All, Read,
+Build, Review, Confirmed — with a count on each and an elastic underline under
+the chosen one (no tray, no borders), then small branch chips for
 Excel, DynaMod and ERP. Below it the desk is three work areas: the inbox, the
 original photo, and the recognised table. Confirm & next moves the bill one
 station on and opens the next. The look follows Apple's desktop apps:
@@ -140,8 +141,9 @@ monospace because it is data. The phone page still uses Atkinson Next.
 
 ## Layout
 
-Header 64px. Inbox 316px (276px under 1300px) with a search box and a "needs
-check" toggle under its heading; it can be collapsed away entirely, leaving a
+Header 64px. Inbox 316px (276px under 1300px) with a "needs check" toggle and
+a search that rests as a magnifier at the right of that row and grows into the
+field when clicked (or Ctrl+F), folding back when left empty; it can be collapsed away entirely, leaving a
 small floating button at the top left of the work area (remembered per
 viewer). Photo and result split by a draggable, keyboard-resizable divider
 (default 44%, 20-80%). Under 1440px stations and pickers tighten; under 1300px
@@ -157,8 +159,9 @@ Outer radius = inner radius + padding, so nested corners stay parallel:
 | Level | Where | Radius |
 | --- | --- | --- |
 | L1 | dialogs, phone popover, empty-state phone card | 22 (inner blocks 10-12) |
-| L2 | photo dock, selection dock | 18 (padding 4-11, buttons 8-12) |
-| L2 | segmented controls: stations 13 / tabs 11, padding 3 | pill inside 10 / 8 |
+| L2 | photo dock (padding 4), selection dock (padding 11) | 18 (tools 14, buttons 7) |
+| L2 | toast (padding 7) | 16 (button 9) |
+| L2 | Table / OCR text tabs, padding 3 | 11 (pill inside 8) |
 | L3 | inbox rows, field cards, table frame, empty-state cards | 12-16 |
 | L4 | buttons, inputs, selects 10; small buttons 9; chips 8; counts 999 | |
 
@@ -193,12 +196,20 @@ content. Behind a dialog the scrim blurs and the desk steps back to
 Spring easing (`--ease-spring`) for things that enter and for press release;
 140-240ms; nothing ever blocks input. What moves:
 
-- the pill behind the current station and the current tab slides to it;
+- the header underline moves to the chosen station on two springs: the end
+  on the side it travels toward leads (340ms, slight overshoot), the other
+  follows 90ms later and slower (520ms), so the line stretches toward the
+  target and draws in behind it — it never jumps, the eye never loses it;
+- the pill behind the current tab slides to it;
+- the search magnifier grows into the field (same element, width springs
+  open, text fades in after) and folds back into the icon;
 - a station count ticks once when its number changes;
 - a document that just arrived slides into the inbox, a deleted one slides
   out; rows shown or hidden by search and filters appear at once;
 - the selection dock rises from the bottom of the inbox;
-- a different bill slides in once, its header fields settle in a 20ms stagger;
+- a different bill slides in once, its header fields and table rows settle in
+  a short stagger; the inbox staggers in on first load, the empty desk's cards
+  when it appears;
 - the proof line pulses once when an edit makes the totals agree;
 - a shimmer on the photo while a page image loads;
 - empty-state cards catch a soft blue light under the pointer;
@@ -209,8 +220,9 @@ animate. Everything above turns off under `prefers-reduced-motion`.
 
 ## Components
 
-- **Segmented stations** (header): buttons that filter the inbox.
-- **Inbox**: search (title, file name, ref, amount), "needs check" toggle
+- **Stations** (header): borderless buttons that filter the inbox; the chosen
+  one is blue with the elastic underline.
+- **Inbox**: search (title, file name, ref, amount; a magnifier until opened), "needs check" toggle
   (errors, warnings, failed ERP sends), rows with checkbox, status marker,
   title + meta, amount, delete on hover.
 - **Selection dock**: appears only when documents are ticked; Excel / DynaMod / ERP.

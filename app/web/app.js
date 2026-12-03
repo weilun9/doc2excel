@@ -110,8 +110,30 @@ function placeSlider(box, el) {
   s.style.opacity = "1";
   if (!s.classList.contains("ready")) requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add("ready")));
 }
+// The top bar's underline: its two ends ride two springs (see .ink in style.css).
+// The end on the side it travels toward leads; the other follows, so the line
+// stretches and draws back in. Same place = no change, so polling never moves it.
+function placeInk(box, el) {
+  if (!box) return;
+  let ink = box.querySelector(":scope > .ink");
+  if (!ink) { ink = document.createElement("span"); ink.className = "ink"; ink.setAttribute("aria-hidden", "true"); box.append(ink); }
+  if (!el || !el.offsetWidth) { ink.style.opacity = "0"; return; }
+  const inset = 10;
+  const l = el.offsetLeft + inset, r = box.clientWidth - (el.offsetLeft + el.offsetWidth) + inset;
+  const shown = ink.style.opacity === "1";
+  if (shown && ink.style.left === l + "px" && ink.style.right === r + "px") return;
+  // where the line is on screen now (it may still be moving), not where it was headed
+  const was = ink.getBoundingClientRect().left - box.getBoundingClientRect().left;
+  // appearing (first paint, or back from a branch filter): fade in where it belongs, no slide
+  if (!shown) ink.classList.remove("ready");
+  ink.classList.toggle("leftward", shown && !isNaN(was) && l < was);
+  ink.style.left = l + "px";
+  ink.style.right = r + "px";
+  ink.style.opacity = "1";
+  if (!ink.classList.contains("ready")) { void ink.offsetWidth; setTimeout(() => ink.classList.add("ready"), 50); }
+}
 function placeSliders() {
-  placeSlider($("#map .stations"), $("#map .station.sel"));
+  placeInk($("#map .stations"), $("#map .station.sel"));
   placeSlider($(".tabs"), $(".tab.active"));
 }
 window.addEventListener("resize", placeSliders);
@@ -317,7 +339,7 @@ function renderMap() {
     if (!btn) continue;
     btn.classList.toggle("hot", k === hot);
     btn.classList.toggle("err", k === "errors");
-    btn.classList.toggle("sel", !!k && FILTER === k);
+    btn.classList.toggle("sel", FILTER === k);   // "All" is the chosen view when nothing is filtered
     const num = btn.querySelector(".n"), next = String(c);
     if (num.textContent !== next) {
       const first = num.textContent === "";
@@ -325,7 +347,7 @@ function renderMap() {
       if (!first) { num.classList.remove("tick"); void num.offsetWidth; num.classList.add("tick"); }
     }
   }
-  placeSlider($("#map .stations"), $("#map .station.sel"));
+  placeInk($("#map .stations"), $("#map .station.sel"));
   for (const d of dests) {
     const key = "d:" + d.id, br = $(`#map .br[data-st="${key}"]`);
     if (!br) continue;
@@ -469,6 +491,28 @@ $("#inboxSearch").addEventListener("input", (e) => {
   SEARCH = e.target.value;
   $("#inboxSearchClear").classList.toggle("hidden", !SEARCH);
   renderDocs();
+});
+// Search: one element. Closed it is the magnifier; opening grows it into the field.
+function setSearchOpen(open, { focus = true } = {}) {
+  const box = $("#searchBox"), input = $("#inboxSearch"), btn = $("#searchToggle");
+  if (box.classList.contains("open") === open) { if (open && focus) input.focus(); return; }
+  box.classList.toggle("open", open);
+  btn.setAttribute("aria-expanded", String(open));
+  btn.tabIndex = open ? -1 : 0;
+  input.tabIndex = open ? 0 : -1;
+  if (open && focus) input.focus({ preventScroll: true });
+  if (!open && focus) btn.focus({ preventScroll: true });
+}
+$("#searchToggle").onclick = () => setSearchOpen(true);
+// fold back into the icon when it is left empty
+$("#inboxSearch").addEventListener("blur", () => setTimeout(() => {
+  if (!SEARCH && !$("#searchBox").contains(document.activeElement)) setSearchOpen(false, { focus: false });
+}, 120));
+$("#inboxSearch").addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  e.stopPropagation();
+  if (SEARCH) $("#inboxSearchClear").click();
+  setSearchOpen(false);
 });
 $("#inboxSearchClear").onclick = () => {
   SEARCH = "";
@@ -1018,6 +1062,13 @@ $("#rvRedoOcr").onclick = () => redo("full");
 
 const anyModalOpen = () => !$("#settings").classList.contains("hidden") || !$("#dmResult").classList.contains("hidden") || !$("#confirmModal").classList.contains("hidden");
 document.addEventListener("keydown", async (e) => {
+  // Ctrl+F opens the inbox search
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && !anyModalOpen() && !$(".desk").classList.contains("inbox-collapsed")) {
+    e.preventDefault();
+    setSearchOpen(true);
+    $("#inboxSearch").select();
+    return;
+  }
   if (e.key === "Escape") {
     if (!$("#confirmModal").classList.contains("hidden")) { confirmDialog._cancel?.(); return; }
     if (!$("#rerunMenu").classList.contains("hidden")) return setRerun(false);

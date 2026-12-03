@@ -86,12 +86,12 @@
       <button class="btn ghost small icon inbox-toggle" id="inboxToggle" type="button"><svg class="i"><use href="#i-panel"/></svg></button>
     </div>
     <div class="inbox-tools">
-      <div class="search-box">
-        <svg class="i sm"><use href="#i-search"/></svg>
-        <input id="inboxSearch" type="search" data-i18n-placeholder="searchPlaceholder" autocomplete="off">
+      <button class="chip filter-toggle" id="filterIssues" type="button" aria-pressed="false" data-i18n="filterIssues"></button>
+      <div class="search-box" id="searchBox">
+        <button class="search-ic" id="searchToggle" type="button" aria-expanded="false" aria-controls="inboxSearch" data-i18n-title="searchOpen" data-i18n-aria="searchOpen"><svg class="i sm"><use href="#i-search"/></svg></button>
+        <input id="inboxSearch" type="search" data-i18n-placeholder="searchPlaceholder" autocomplete="off" tabindex="-1">
         <button class="search-clear hidden" id="inboxSearchClear" type="button" data-i18n-title="searchClear"><svg class="i sm"><use href="#i-x"/></svg></button>
       </div>
-      <button class="chip filter-toggle" id="filterIssues" type="button" aria-pressed="false" data-i18n="filterIssues"></button>
     </div>
     <p id="inboxEmpty" class="inbox-empty" data-i18n="inboxEmpty"></p>
     <div id="docList" class="doc-list" role="listbox"></div>
