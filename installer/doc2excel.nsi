@@ -119,7 +119,43 @@ Section "${APP_NAME}" SecMain
   ${If} ${FileExists} "$INSTDIR\${EXE}.exe"
     StrCpy $1 1
   ${EndIf}
+  ; The lock is gone once the app's window closes, but its process can live a
+  ; little longer (the PyInstaller builds up to 1.4.x keep a parent process
+  ; that cleans up its temp folder), and while it runs its exe cannot be
+  ; overwritten: the old silent install skipped the exe and "succeeded" with
+  ; the old version. Wait until the exe is writable; if it still is not, move
+  ; it aside (a running exe can be renamed) and write the new one next to it.
+  Delete "$INSTDIR\${EXE}.exe.old"
+  ${If} $1 == 1
+    StrCpy $2 0
+    wait_exe:
+    ClearErrors
+    FileOpen $3 "$INSTDIR\${EXE}.exe" a
+    ${If} ${Errors}
+      ${If} $2 < 30
+        IntOp $2 $2 + 1
+        Sleep 1000
+        Goto wait_exe
+      ${EndIf}
+      ClearErrors
+      Rename "$INSTDIR\${EXE}.exe" "$INSTDIR\${EXE}.exe.old"
+      ${If} ${Errors}
+        DetailPrint "Cannot replace $INSTDIR\${EXE}.exe: it is still in use."
+        SetErrorLevel 3
+        Abort
+      ${EndIf}
+    ${Else}
+      FileClose $3
+    ${EndIf}
+  ${EndIf}
+  ; Never skip a file that cannot be written: fail instead of installing half.
+  AllowSkipFiles off
+  ClearErrors
   File "..\dist\${EXE}.exe"
+  ${If} ${Errors}
+    SetErrorLevel 3
+    Abort
+  ${EndIf}
   File "..\.env.example"
   ; Keep the user's settings and keys on upgrade.
   ${IfNot} ${FileExists} "$INSTDIR\.env"
@@ -152,6 +188,7 @@ SectionEnd
 Section "Uninstall"
   !insertmacro WaitForAppClosed
   Delete "$INSTDIR\${EXE}.exe"
+  Delete "$INSTDIR\${EXE}.exe.old"
   Delete "$INSTDIR\.env.example"
   Delete "$INSTDIR\Uninstall.exe"
   ; .env (settings + API keys) is left in place; remove the folder only if empty.
