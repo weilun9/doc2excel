@@ -307,6 +307,17 @@ class AppServer:
                 abort(404)
             return jsonify({"ok": True, "table": d["table"]})
 
+        @app.put("/api/doc/<doc_id>/text")
+        @local_only
+        def put_text(doc_id):
+            text = (request.json or {}).get("text")
+            if not isinstance(text, str):
+                return jsonify({"ok": False, "error": "bad_text"}), 400
+            d = store.update_text(doc_id, text)
+            if not d:
+                abort(404)
+            return jsonify({"ok": True, "text": d["text"]})
+
         @app.post("/api/doc/<doc_id>/redo")
         @local_only
         def redo(doc_id):

@@ -118,6 +118,36 @@ class Store:
         self.save()
         return d
 
+    def update_text(self, doc_id: str, text: str) -> dict | None:
+        """Keep the user's corrected OCR text. The rows the offline rules read are
+        rebuilt from it, and the read positions / vision tables are dropped (they
+        describe the old text), so a re-run of the table step uses this text."""
+        with self.lock:
+            d = self.docs.get(doc_id)
+            if not d:
+                return None
+            text = str(text).replace("\r\n", "\n").replace("\r", "\n")
+            pages, rows = [], []
+            for line in text.split("\n"):
+                if re.fullmatch(r"\s*-{2,}\s*page\s+\d+\s*-{2,}\s*", line, re.I):
+                    if rows:
+                        pages.append(rows)
+                    rows = []
+                    continue
+                cells = [c.strip() for c in line.split("|")]
+                cells = [c for c in cells if c]
+                if cells:
+                    rows.append(cells)
+            if rows or not pages:
+                pages.append(rows)
+            d["text"] = text.strip("\n")
+            d["ocr_pages"] = pages
+            d["ocr_boxes"] = None
+            d["vision_tables"] = None
+            d["text_edited"] = True
+        self.save()
+        return d
+
     def mark_exported(self, doc_ids: list[str]) -> None:
         """Remember when documents last went into an Excel export (for the line map)."""
         now = time.time()

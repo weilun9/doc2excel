@@ -564,7 +564,7 @@ $("#docList").addEventListener("click", async (e) => {
   const d = STATE.docs.find((x) => x.id === id);
   if (!d) return;
   if (d.status === "ready" || d.status === "error") {
-    if (RV.editing && RV.undo.length) {
+    if (RV.editing && hasUnsaved()) {
       const ok = await confirmDialog({ title: t("confirmUnsavedTitle"), message: t("unsaved"), confirmText: t("discardBtn"), danger: true });
       if (!ok) return;
     }
@@ -814,8 +814,63 @@ $("#dmPickOut").onclick = async () => {
 };
 
 // ---------------- review / edit ----------------
-const RV = { doc: null, draft: null, undo: [], editing: false, page: 0, zoom: 1, viewRot: 0, loading: false };
+// textDraft: the OCR text being edited (null = not changed, show the doc's own text)
+const RV = { doc: null, draft: null, undo: [], editing: false, page: 0, zoom: 1, viewRot: 0, loading: false, textDraft: null };
 const clone = (o) => JSON.parse(JSON.stringify(o));
+
+// ---- OCR text: tidy into aligned columns ----
+// The OCR gives "cell | cell | cell" per line. Cells are trimmed, empty cells and
+// blank lines dropped, and runs of lines with the same number of cells are padded
+// so their "|" line up. Widths are measured in the text box's own font, so
+// Chinese and Latin text still align.
+let measureCtx = null;
+function textWidth(s) {
+  if (!measureCtx) {
+    measureCtx = document.createElement("canvas").getContext("2d");
+    const cs = getComputedStyle($("#ocrText"));
+    measureCtx.font = `${cs.fontSize} ${cs.fontFamily}`;
+  }
+  return measureCtx.measureText(s).width;
+}
+const PAGE_MARK = /^\s*-{2,}\s*page\s+\d+\s*-{2,}\s*$/i;
+function tidyOcr(text) {
+  const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
+  const out = [];   // items: string (page mark) or array of cells
+  for (const ln of lines) {
+    if (PAGE_MARK.test(ln)) { out.push(ln.trim()); continue; }
+    const cells = ln.split("|").map((c) => c.replace(/\s+/g, " ").trim()).filter(Boolean);
+    if (cells.length) out.push(cells);
+  }
+  const sp = textWidth(" ") || 1, MAX = 30 * sp;
+  const res = [];
+  for (let i = 0; i < out.length;) {
+    if (typeof out[i] === "string") {
+      if (res.length) res.push("");
+      res.push(out[i++]);
+      continue;
+    }
+    if (out[i].length < 2) { res.push(out[i++][0]); continue; }
+    // a block of consecutive rows with two or more cells: column k of each row is
+    // padded to the widest column k in the block (a row's last cell is never padded)
+    let j = i;
+    while (j < out.length && Array.isArray(out[j]) && out[j].length > 1) j++;
+    const block = out.slice(i, j);
+    const n = Math.max(...block.map((r) => r.length));
+    const widths = Array.from({ length: n }, (_, c) =>
+      Math.min(MAX, Math.max(0, ...block.filter((r) => c < r.length - 1).map((r) => textWidth(r[c])))));
+    for (const r of block) {
+      res.push(r.map((cell, c) => {
+        if (c === r.length - 1 || block.length < 2) return cell;
+        const pad = Math.max(0, Math.round((widths[c] - textWidth(cell)) / sp));
+        return cell + " ".repeat(pad);
+      }).join(" | "));
+    }
+    i = j;
+  }
+  return res.join("\n");
+}
+// The OCR text as shown (edited, or tidied).
+const shownText = () => RV.textDraft ?? tidyOcr(RV.doc?.text || "");
 
 async function openReview(id, keepPage) {
   RV.loading = true;
@@ -825,6 +880,7 @@ async function openReview(id, keepPage) {
     RV.doc = doc;
     RV.draft = clone(doc.table || { title: "", fields: [], columns: ["Text"], rows: [] });
     RV.undo = [];
+    RV.textDraft = null;
     RV.editing = false;
     if (!keepPage || !sameDoc) {
       RV.page = 0; RV.zoom = 1; RV.viewRot = 0;
@@ -862,7 +918,13 @@ function renderReview() {
   const src = keyed(`/api/doc/${d.id}/page/${RV.page}.jpg?v=${d.img_ver || 0}-${d.rotate || 0}`);
   if ($("#rvImg").getAttribute("src") !== src) { $("#rvImg").classList.add("loading"); $("#rvImg").src = src; }
   applyZoom();
-  $("#ocrText").textContent = d.text || "";
+  const ta = $("#ocrText");
+  ta.readOnly = !RV.editing || busy;
+  // never overwrite what the user is typing; otherwise show the tidied text
+  if (RV.textDraft === null) {
+    const want = tidyOcr(d.text || "");
+    if (ta.value !== want) ta.value = want;
+  }
   $("#review").classList.toggle("editing", RV.editing);
   $("#rvUndo").disabled = !RV.undo.length;
   $("#rvEdit").disabled = busy;
@@ -1006,7 +1068,72 @@ $("#addField").onclick = () => { snapshot(); RV.draft.fields.push({ key: "", val
 $("#addRow").onclick = () => { snapshot(); RV.draft.rows.push(RV.draft.columns.map(() => "")); renderGrids(); $(`#itemsGrid input[data-r="${RV.draft.rows.length - 1}"][data-c="0"]`)?.focus(); };
 $("#addCol").onclick = () => { snapshot(); RV.draft.columns.push(t("newColumn")); RV.draft.rows.forEach((r) => r.push("")); renderGrids(); };
 
-$("#rvEdit").onclick = () => { RV.editing = true; renderReview(); $("#tTitle").focus(); };
+const hasUnsaved = () => RV.undo.length > 0 || RV.textDraft !== null;
+$("#rvEdit").onclick = () => {
+  RV.editing = true;
+  renderReview();
+  (activeTab() === "text" ? $("#ocrText") : $("#tTitle")).focus();
+};
+// OCR text: double-click to edit; typing keeps a draft until Save / Cancel.
+$("#ocrText").addEventListener("dblclick", () => {
+  if (RV.editing || !RV.doc || isBusy(RV.doc) || RV.doc.status !== "ready") return;
+  const ta = $("#ocrText"), a = ta.selectionStart, b = ta.selectionEnd;
+  RV.editing = true;
+  renderReview();
+  ta.focus();
+  ta.setSelectionRange(a, b);
+});
+$("#ocrText").addEventListener("input", (e) => {
+  RV.textDraft = e.target.value;
+  $("#rvUndo").disabled = !RV.undo.length;
+});
+// Ctrl+C on the OCR text tab: with a selection the browser copies just that;
+// with nothing selected, all of the text is copied. Done in the copy event, which
+// writes the clipboard synchronously and needs no clipboard permission. The
+// browser fires no copy event for an empty selection, so Ctrl+C first selects all
+// of the text, lets the copy happen, then puts the caret back.
+const onTextTab = () => RV.doc && activeTab() === "text" && !anyModalOpen() && !$("#review").classList.contains("hidden");
+let copyAll = null;
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "c" || e.shiftKey || e.altKey || !onTextTab()) return;
+  const ae = document.activeElement, ta = $("#ocrText");
+  if (ae && ae !== ta && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+  if (ae === ta ? ta.selectionEnd > ta.selectionStart : !window.getSelection().isCollapsed) return;
+  copyAll = { caret: ae === ta ? ta.selectionStart : 0, top: ta.scrollTop, left: ta.scrollLeft };
+  ta.focus({ preventScroll: true });
+  ta.select();
+  setTimeout(() => {
+    if (!copyAll) return;
+    ta.setSelectionRange(copyAll.caret, copyAll.caret);
+    ta.scrollTop = copyAll.top; ta.scrollLeft = copyAll.left;
+    copyAll = null;
+  }, 0);
+}, true);
+document.addEventListener("copy", () => {
+  if (!onTextTab()) return;
+  const ae = document.activeElement;
+  if (ae && ae !== $("#ocrText") && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+  toast(t(copyAll ? "copiedText" : "copiedSel"));
+});
+// Save edited OCR text; offers to rebuild the table from it.
+async function saveText() {
+  if (RV.textDraft === null) return;
+  const id = RV.doc.id;
+  try {
+    const r = await api(`/api/doc/${id}/text`, { method: "PUT", body: JSON.stringify({ text: RV.textDraft }) });
+    RV.doc.text = r.text;
+    RV.textDraft = null;
+    toast(t("textSaved"), 8000, { label: t("textRebuild"), fn: async () => {
+      await api(`/api/doc/${id}/redo`, { method: "POST", body: JSON.stringify({ kind: "ai" }) });
+      toast(t("rereading"), 4000);
+      await refresh();
+    } });
+    return true;
+  } catch (err) {
+    toast(t("textSaveFail", { e: err.message || err }), 6000);
+    return false;
+  }
+}
 // Double-click any value to start editing right there.
 $("#tabTable").addEventListener("dblclick", (e) => {
   if (RV.editing || !RV.doc || isBusy(RV.doc) || RV.doc.status !== "ready") return;
@@ -1022,20 +1149,22 @@ $("#tabTable").addEventListener("dblclick", (e) => {
   if (target) { target.focus(); target.select(); }
 });
 $("#rvUndo").onclick = () => { if (RV.undo.length) { RV.draft = RV.undo.pop(); lastEdited = null; renderReview(); } };
-$("#rvCancel").onclick = () => { RV.draft = clone(RV.doc.table || RV.draft); RV.undo = []; RV.editing = false; renderReview(); };
+$("#rvCancel").onclick = () => { RV.draft = clone(RV.doc.table || RV.draft); RV.undo = []; RV.textDraft = null; RV.editing = false; renderReview(); };
 // Confirm (saving any edits), then open the next bill waiting for review.
 $("#rvConfirm").onclick = async () => {
   if (!RV.doc || RV.doc.status !== "ready") return;
   const btn = $("#rvConfirm");
   btn.disabled = true;
   try {
+    const textEdited = RV.textDraft !== null;
+    if (textEdited && !(await saveText())) return;
     const r = await api(`/api/doc/${RV.doc.id}/table`, { method: "PUT", body: JSON.stringify({ table: RV.draft, confirmed: true }) });
     RV.doc.table = r.table; RV.doc.confirmed = true;
     RV.draft = clone(r.table); RV.undo = []; RV.editing = false;
     selected.add(RV.doc.id);
     const nx = nextDoc();
     if (nx) {
-      toast(t("confirmedNextMsg"));
+      if (!textEdited) toast(t("confirmedNextMsg"));
       await openReview(nx.id);
     } else {
       toast(t("allReviewed"), 5000);
@@ -1076,7 +1205,7 @@ document.addEventListener("keydown", async (e) => {
     if (!$("#dmResult").classList.contains("hidden")) return $("#dmResult").classList.add("hidden");
     if (!$("#settings").classList.contains("hidden")) return $("#settings").classList.add("hidden");
     if (RV.editing) {
-      if (RV.undo.length) {
+      if (hasUnsaved()) {
         const ok = await confirmDialog({ title: t("confirmUnsavedTitle"), message: t("unsaved"), confirmText: t("discardBtn"), danger: true });
         if (!ok) return;
       }
@@ -1092,6 +1221,7 @@ document.addEventListener("keydown", async (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && RV.editing && RV.undo.length) {
     const ae = document.activeElement;
+    if (ae?.tagName === "TEXTAREA") return;   // the text box keeps its own undo
     if (ae?.tagName !== "INPUT" || ae.value === ae._focusVal) {
       e.preventDefault();
       $("#rvUndo").click();
@@ -1270,7 +1400,7 @@ async function copyText(text) {
 // Text the user selected in the current tab (OCR text, or inside one table cell).
 function selectedText() {
   const el = document.activeElement;
-  if (el && el.tagName === "INPUT" && el.closest("#tabTable") && el.selectionEnd > el.selectionStart) {
+  if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName) && el.closest(".tab-body") && el.selectionEnd > el.selectionStart) {
     return el.value.slice(el.selectionStart, el.selectionEnd);
   }
   const sel = window.getSelection();
@@ -1284,7 +1414,7 @@ $("#rvCopy").onclick = async () => {
   const isText = activeTab() === "text";
   const part = selectedText();
   try {
-    const ok = await copyText(part || (isText ? (RV.doc.text || "") : tableAsDelimited("\t")));
+    const ok = await copyText(part || (isText ? shownText() : tableAsDelimited("\t")));
     if (ok === false) throw new Error("clipboard busy");
     toast(t(part ? "copiedSel" : isText ? "copiedText" : "copiedTable"));
   } catch (e) {
@@ -1293,7 +1423,7 @@ $("#rvCopy").onclick = async () => {
 };
 $("#rvSave").onclick = async () => {
   const isText = activeTab() === "text";
-  const content = isText ? (RV.doc.text || "") : tableAsDelimited(",");
+  const content = isText ? shownText() : tableAsDelimited(",");
   const name = baseName() + (isText ? ".txt" : ".csv");
   if (native()?.save_text) {
     const path = await native().save_text(content, name);
