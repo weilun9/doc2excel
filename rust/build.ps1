@@ -26,6 +26,26 @@ $root = Split-Path $PSScriptRoot -Parent
 New-Item -ItemType Directory -Force "$root\dist" | Out-Null
 Copy-Item target\release\Doc2Excel.exe "$root\dist\Doc2Excel.exe" -Force
 Copy-Item "$root\.env.example" "$root\dist\.env.example" -Force
+# The exe needs the Visual C++ runtime (the static ONNX Runtime library is
+# built against it; there is no static-CRT build of it). Many PCs have no
+# VC++ Redistributable, so ship its DLLs next to the exe ("app-local"
+# deployment): Windows loads them from the exe's folder first.
+$vcrt = @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+$crtDir = $null
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (Test-Path $vswhere) {
+    $vs = & $vswhere -latest -products * -property installationPath
+    if ($vs) {
+        $crtDir = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+}
+if (-not $crtDir) { $crtDir = "$env:SystemRoot\System32" }  # same redistributable files
+foreach ($dll in $vcrt) {
+    if (-not (Test-Path "$crtDir\$dll")) { Write-Host "VC++ runtime $dll not found in $crtDir"; exit 1 }
+    Copy-Item "$crtDir\$dll" "$root\dist\$dll" -Force
+}
+Write-Host "VC++ runtime DLLs from $crtDir"
 $ver = (& "$root\dist\Doc2Excel.exe" --version | Out-String).Trim()
 if ($ver -ne $Version) { Write-Host "Built exe reports version '$ver', expected '$Version'"; exit 1 }
 Write-Host "Built: $(Resolve-Path $root\dist\Doc2Excel.exe) ($([math]::Round((Get-Item $root\dist\Doc2Excel.exe).Length / 1MB, 1)) MB)"
@@ -33,7 +53,7 @@ $nsis = Get-Command makensis -ErrorAction SilentlyContinue
 if (-not $nsis -and (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
 if ($nsis) {
     Set-Location $root
-    & $nsis /V2 "/DVERSION=$Version" "/DAPP_ID=$($ed.id)" "/DAPP_NAME=$($ed.name)" installer\doc2excel.nsi
+    & $nsis /V2 "/DVERSION=$Version" "/DAPP_ID=$($ed.id)" "/DAPP_NAME=$($ed.name)" /DVCRT installer\doc2excel.nsi
     if ($LASTEXITCODE -ne 0) { Write-Host "Installer FAILED ($LASTEXITCODE)"; exit $LASTEXITCODE }
     Write-Host "Installer: $(Resolve-Path dist\Doc2Excel-Setup-$Version.exe)"
 } else {

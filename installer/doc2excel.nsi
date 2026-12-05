@@ -110,6 +110,27 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; A DLL the still-exiting old app has loaded cannot be overwritten, but it can
+; be renamed: move it aside, then write the new one.
+!macro InstallDll NAME
+  Delete "$INSTDIR\${NAME}.old"
+  ClearErrors
+  FileOpen $3 "$INSTDIR\${NAME}" a
+  ${If} ${Errors}
+    ${If} ${FileExists} "$INSTDIR\${NAME}"
+      Rename "$INSTDIR\${NAME}" "$INSTDIR\${NAME}.old"
+    ${EndIf}
+  ${Else}
+    FileClose $3
+  ${EndIf}
+  ClearErrors
+  File "..\dist\${NAME}"
+  ${If} ${Errors}
+    SetErrorLevel 3
+    Abort
+  ${EndIf}
+!macroend
+
 Section "${APP_NAME}" SecMain
   SectionIn RO
   !insertmacro WaitForAppClosed
@@ -156,6 +177,14 @@ Section "${APP_NAME}" SecMain
     SetErrorLevel 3
     Abort
   ${EndIf}
+  ; Rust builds: the Visual C++ runtime next to the exe, for PCs without the
+  ; VC++ Redistributable (else: "MSVCP140.dll was not found").
+  !ifdef VCRT
+    !insertmacro InstallDll "msvcp140.dll"
+    !insertmacro InstallDll "msvcp140_1.dll"
+    !insertmacro InstallDll "vcruntime140.dll"
+    !insertmacro InstallDll "vcruntime140_1.dll"
+  !endif
   File "..\.env.example"
   ; Keep the user's settings and keys on upgrade.
   ${IfNot} ${FileExists} "$INSTDIR\.env"
@@ -185,10 +214,19 @@ Section "${APP_NAME}" SecMain
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
 SectionEnd
 
+!macro UninstallDll NAME
+  Delete "$INSTDIR\${NAME}"
+  Delete "$INSTDIR\${NAME}.old"
+!macroend
+
 Section "Uninstall"
   !insertmacro WaitForAppClosed
   Delete "$INSTDIR\${EXE}.exe"
   Delete "$INSTDIR\${EXE}.exe.old"
+  !insertmacro UninstallDll "msvcp140.dll"
+  !insertmacro UninstallDll "msvcp140_1.dll"
+  !insertmacro UninstallDll "vcruntime140.dll"
+  !insertmacro UninstallDll "vcruntime140_1.dll"
   Delete "$INSTDIR\.env.example"
   Delete "$INSTDIR\Uninstall.exe"
   ; .env (settings + API keys) is left in place; remove the folder only if empty.
