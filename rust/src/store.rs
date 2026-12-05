@@ -20,6 +20,8 @@ static REF_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(invoice|bill|receipt|doc(ument)?|inv|ref)\b.*\b(no|number|#)|^no\.?$|单号|发票号|编号|no\.?\s*invois").unwrap()
 });
 static TOTAL_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)total|amount\s*due|jumlah|合计|总计|总额|金额").unwrap());
+/// "--- page 2 ---", the line ocr::rows_to_text puts between pages.
+static PAGE_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*-{2,}\s*page\s+\d+\s*-{2,}\s*$").unwrap());
 static SUBTOTAL_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)sub\s*-?\s*total|小计|tax|gst|sst|discount").unwrap());
 
 pub fn now() -> f64 {
@@ -212,6 +214,55 @@ impl Store {
         }
         self.save();
         Some(t)
+    }
+
+    /// Keep the user's corrected OCR text. The rows the offline rules read are
+    /// rebuilt from it, and the read positions / vision tables are dropped (they
+    /// describe the old text), so a re-run of the table step uses this text.
+    /// Returns the stored text.
+    pub fn update_text(&self, id: &str, text: &str) -> Option<String> {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let (mut pages, mut rows): (Vec<Vec<Vec<String>>>, Vec<Vec<String>>) = (vec![], vec![]);
+        for line in text.split('\n') {
+            if PAGE_MARK.is_match(line) {
+                if !rows.is_empty() {
+                    pages.push(std::mem::take(&mut rows));
+                }
+                continue;
+            }
+            let cells: Vec<String> = line.split('|').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+            if !cells.is_empty() {
+                rows.push(cells);
+            }
+        }
+        if !rows.is_empty() || pages.is_empty() {
+            pages.push(rows);
+        }
+        let text = text.trim_matches('\n').to_string();
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let d = inner.docs.get_mut(id)?;
+            d.insert("text".into(), json!(text));
+            d.insert("ocr_pages".into(), json!(pages));
+            d.insert("ocr_boxes".into(), Value::Null);
+            d.insert("vision_tables".into(), Value::Null);
+            d.insert("text_edited".into(), json!(true));
+        }
+        self.save();
+        Some(text)
+    }
+
+    /// Remember the last "send to ERP" result: sent | already | failed.
+    #[cfg(feature = "pro")]
+    pub fn set_erp(&self, id: &str, state: &str, message: &str, erp_id: Option<Value>) {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(d) = inner.docs.get_mut(id) else { return };
+            d.insert("erp_state".into(), json!(state));
+            d.insert("erp_message".into(), json!(message));
+            d.insert("erp_id".into(), erp_id.unwrap_or(Value::Null));
+        }
+        self.save();
     }
 
     /// Last result per destination: {"excel": {"state", "at", "message"}, ...}.

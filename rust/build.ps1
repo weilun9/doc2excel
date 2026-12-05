@@ -1,15 +1,24 @@
-# Build the public edition ("Doc2Excel") from the Rust code base:
-#   powershell -ExecutionPolicy Bypass -File rust\build.ps1 -Version 1.1.0
+# Build Doc2Excel from the Rust code base, either edition:
+#   powershell -ExecutionPolicy Bypass -File rust\build.ps1 -Version 1.1.0 [-Edition public|internal]
+#   public   = "Doc2Excel"     (Excel only)
+#   internal = "Doc2Excel Pro" (Excel + SmartAcc DynaMod + AI ERP; cargo feature "pro")
 # Output: dist\Doc2Excel.exe (one file: OCR models, ONNX Runtime, PDFium and
 # the page are inside) and, if NSIS is installed, dist\Doc2Excel-Setup-<ver>.exe
 # from the same installer\doc2excel.nsi the Python builds use.
-param([string]$Version = "0.0.0")
+param(
+    [string]$Version = "0.0.0",
+    [ValidateSet("public", "internal")][string]$Edition = "public"
+)
 Set-Location $PSScriptRoot
 if ($Version -notmatch '^\d+(\.\d+){1,3}$') { Write-Host "Bad -Version '$Version' (expected e.g. 1.1.0)"; exit 1 }
+# Identity per edition: must match edition.rs (folders, lock, uninstall key, shortcut name).
+$ed = @{ public   = @{ id = "Doc2ExcelApp"; name = "Doc2Excel";     features = @() };
+         internal = @{ id = "Doc2Excel";    name = "Doc2Excel Pro"; features = @("--features", "pro") } }[$Edition]
 powershell -ExecutionPolicy Bypass -File fetch-pdfium.ps1
 if ($LASTEXITCODE -ne 0) { Write-Host "PDFium download FAILED"; exit 1 }
+Write-Host "Edition: $Edition ($($ed.name))"
 $env:D2X_VERSION = $Version
-cargo build --release --locked
+cargo build --release --locked @($ed.features)
 $code = $LASTEXITCODE
 Remove-Item Env:\D2X_VERSION
 if ($code -ne 0) { Write-Host "Build FAILED ($code)"; exit $code }
@@ -24,7 +33,7 @@ $nsis = Get-Command makensis -ErrorAction SilentlyContinue
 if (-not $nsis -and (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
 if ($nsis) {
     Set-Location $root
-    & $nsis /V2 "/DVERSION=$Version" "/DAPP_ID=Doc2ExcelApp" "/DAPP_NAME=Doc2Excel" installer\doc2excel.nsi
+    & $nsis /V2 "/DVERSION=$Version" "/DAPP_ID=$($ed.id)" "/DAPP_NAME=$($ed.name)" installer\doc2excel.nsi
     if ($LASTEXITCODE -ne 0) { Write-Host "Installer FAILED ($LASTEXITCODE)"; exit $LASTEXITCODE }
     Write-Host "Installer: $(Resolve-Path dist\Doc2Excel-Setup-$Version.exe)"
 } else {

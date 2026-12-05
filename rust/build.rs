@@ -11,13 +11,15 @@ fn main() {
         return;
     }
     let version = std::env::var("D2X_VERSION").unwrap_or_else(|_| "0.0.0".into());
+    // the edition's name, as the user sees it (cargo sets CARGO_FEATURE_PRO for --features pro)
+    let name = if std::env::var_os("CARGO_FEATURE_PRO").is_some() { "Doc2Excel Pro" } else { "Doc2Excel" };
     let mut parts: Vec<u64> = version.split('.').filter_map(|p| p.parse().ok()).collect();
     parts.resize(4, 0);
     let packed = (parts[0] << 48) | (parts[1] << 32) | (parts[2] << 16) | parts[3];
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../assets/icon.ico")
-        .set("ProductName", "Doc2Excel")
-        .set("FileDescription", "Doc2Excel")
+        .set("ProductName", name)
+        .set("FileDescription", name)
         .set("CompanyName", "Doc2Excel")
         .set("LegalCopyright", "MIT License")
         .set("OriginalFilename", "Doc2Excel.exe")

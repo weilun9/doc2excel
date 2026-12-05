@@ -1,11 +1,16 @@
-# Doc2Excel (public edition), Rust build
+# Doc2Excel, Rust build (both editions)
 
-The public edition of Doc2Excel, ported from the Python code base in `app/`.
-It does the same job (recognise, review, export to Excel), serves the same
-page (`app/web`, embedded at build time) and keeps the same identity
-(`Doc2ExcelApp` folders, credential names, single-instance lock and update
-channel), so an installed Python 1.0.x upgrades in place with its settings,
-keys and documents.
+Both editions of Doc2Excel, ported from the Python code base in `app/`:
+
+* **Doc2Excel** (public, the default build): recognise, review, export to Excel.
+* **Doc2Excel Pro** (`--features pro`): also SmartAcc DynaMod (进单整理表 + one
+  import file per bill) and "send to AI ERP".
+
+Each serves the same page (`app/web`, embedded at build time) and keeps the
+identity of its Python build (folders, credential names, single-instance lock
+and update channel: `Doc2ExcelApp` for public, `Doc2Excel` for Pro), so an
+installed Python release upgrades in place with its settings, keys and
+documents. The public build carries none of the Pro code.
 
 | | Python build (public) | Rust build |
 |---|---|---|
@@ -27,6 +32,10 @@ keys and documents.
 | `layout.rs`, `structure.rs`, `table.rs` | offline table rules, AI table building | `layout.py`, `structure.py` |
 | `exporter.rs` | formatted `.xlsx` (rust_xlsxwriter) | `exporter.py` |
 | `config.rs`, `keystore.rs` | `.env` settings, keys in Windows Credential Manager | `config.py`, `keystore.py` |
+| `edition.rs` | which edition: name, folders, update repo, destinations | `edition.py` |
+| `dynamod.rs` (Pro) | SmartAcc DynaMod: bills, 进单整理表, import files | `dynamod.py`, `destinations/dynamod.py` |
+| `xlsxedit.rs` (Pro) | fills the user's own 进单整理模板 in place, formulas and formats kept | openpyxl |
+| `erp.rs` (Pro) | AI ERP client (scan-queue upload) | `erp.py`, `destinations/erp.py` |
 | `sources.rs`, `updater.rs` | watched folder, WIA scanner, LAN addresses, self-update | `sources.py`, `updater.py` |
 
 The OCR models are RapidOCR's (`models/`, PaddleOCR PP-OCRv4, Apache-2.0) and
@@ -39,8 +48,8 @@ Needs Rust (stable, 1.92+) and, for the installer, NSIS.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File rust\fetch-pdfium.ps1     # once: PDFium into rust\vendor
-cd rust; cargo test --release; cd ..                                 # unit tests
-powershell -ExecutionPolicy Bypass -File rust\build.ps1 -Version 1.1.0   # dist\Doc2Excel.exe + installer
+cd rust; cargo test --release; cargo test --release --features pro; cd ..   # unit tests, both editions
+powershell -ExecutionPolicy Bypass -File rust\build.ps1 -Version 1.1.0 [-Edition internal]   # dist\Doc2Excel.exe + installer
 .\.venv\Scripts\python tests\rust_server_test.py dist\Doc2Excel.exe  # security + API, over HTTP
 .\.venv\Scripts\python tests\real_docs_eval.py --rust                # OCR accuracy vs the Python build
 ```

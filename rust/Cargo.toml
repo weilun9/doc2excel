@@ -2,13 +2,19 @@
 name = "doc2excel"
 version = "0.0.0"            # the release version comes from D2X_VERSION at build time
 edition = "2021"
-description = "Doc2Excel (public edition): photos and scans of paper documents -> checked Excel workbooks"
+description = "Doc2Excel: photos and scans of paper documents -> checked Excel workbooks (public edition; --features pro = Doc2Excel Pro)"
 license = "MIT"
 publish = false
 
 [[bin]]
 name = "Doc2Excel"
 path = "src/main.rs"
+
+[features]
+# "Doc2Excel Pro" (the internal edition): adds the SmartAcc DynaMod and AI ERP
+# destinations and keeps the Pro identity (folders, lock, update channel).
+# Without it the build is the public "Doc2Excel" and carries none of that code.
+pro = ["dep:calamine", "dep:zip"]
 
 [dependencies]
 anyhow = "1"
@@ -32,6 +38,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync",
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+calamine = { version = "0.31", optional = true }
+zip = { version = "9", optional = true, default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 rfd = "0.18"

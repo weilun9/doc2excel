@@ -12,12 +12,26 @@ use serde_json::{json, Map, Value};
 
 use crate::{edition, keystore};
 
+#[cfg(not(feature = "pro"))]
 pub const SECRET_KEYS: &[&str] = &["LLM_API_KEY", "VISION_API_KEY"];
+#[cfg(feature = "pro")]
+pub const SECRET_KEYS: &[&str] = &["LLM_API_KEY", "VISION_API_KEY", "ERP_TOKEN"];
 
 /// Setting names in the order the Python build lists them.
+#[cfg(not(feature = "pro"))]
 pub const KEYS: &[&str] = &[
     "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "VISION_BASE_URL", "VISION_API_KEY", "VISION_MODEL",
     "OCR_MODE", "AI_MODE", "PHOTO_ENHANCE", "WATCH_DIR", "SERVER_PORT", "UI_LANG",
+];
+/// Pro adds the settings of its destinations (Python: destinations/specs.py):
+/// SmartAcc DynaMod (the user's own 进单整理模板 stays on this PC, DynaMod's
+/// blank import templates, the import-file folder, Location ID) and the AI ERP
+/// connection (address + a scan token made in the ERP).
+#[cfg(feature = "pro")]
+pub const KEYS: &[&str] = &[
+    "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "VISION_BASE_URL", "VISION_API_KEY", "VISION_MODEL",
+    "OCR_MODE", "AI_MODE", "PHOTO_ENHANCE", "WATCH_DIR", "SERVER_PORT", "UI_LANG",
+    "DYNAMOD_WORKBOOK", "DYNAMOD_TEMPLATE_DIR", "DYNAMOD_OUT_DIR", "DYNAMOD_LOCATION", "ERP_URL", "ERP_TOKEN",
 ];
 
 pub fn default(key: &str) -> String {
@@ -34,6 +48,12 @@ pub fn default(key: &str) -> String {
         "WATCH_DIR" => docs_home().join("Inbox").to_string_lossy().into_owned(),
         "SERVER_PORT" => "8765".into(),
         "UI_LANG" => "zh".into(),
+        #[cfg(feature = "pro")]
+        "DYNAMOD_TEMPLATE_DIR" => r"C:\SmartAcc\DynaMod\Import Template".into(),
+        #[cfg(feature = "pro")]
+        "DYNAMOD_OUT_DIR" => r"C:\Opp".into(),
+        #[cfg(feature = "pro")]
+        "DYNAMOD_LOCATION" => "HQ".into(),
         _ => String::new(),
     }
 }

@@ -190,11 +190,19 @@ fn router(st: S) -> Router {
         .route("/api/doc/{id}", get(get_doc).delete(delete_doc))
         .route("/api/doc/{id}/page/{file}", get(page_img))
         .route("/api/doc/{id}/table", put(put_table))
+        .route("/api/doc/{id}/text", put(put_text))
         .route("/api/doc/{id}/redo", post(redo))
         .route("/api/doc/{id}/rotate", post(rotate_doc))
         .route("/api/settings", get(get_settings).post(post_settings))
-        .route("/api/scan", post(scan))
-        .route_layer(middleware::from_fn_with_state(st.clone(), local_only));
+        .route("/api/scan", post(scan));
+    // Pro destinations add their own flows (Python: Destination.register_routes).
+    #[cfg(feature = "pro")]
+    let api = api
+        .route("/api/dynamod/export", post(pro::dm_export))
+        .route("/api/dynamod/from_workbook", post(pro::dm_from_workbook))
+        .route("/api/erp/ping", post(pro::erp_ping))
+        .route("/api/doc/{id}/erp", post(pro::erp_send));
+    let api = api.route_layer(middleware::from_fn_with_state(st.clone(), local_only));
     let page = Router::new()
         .route("/", get(index))
         .route("/static/{*name}", get(static_file))
@@ -235,8 +243,25 @@ async fn static_file(UrlPath(name): UrlPath<String>) -> Response {
     }
 }
 
+/// Whether a destination is set up (Excel always is).
+fn dest_ready(dest: &str) -> bool {
+    match dest {
+        #[cfg(feature = "pro")]
+        "dynamod" => crate::dynamod::ready(),
+        #[cfg(feature = "pro")]
+        "erp" => crate::erp::configured(),
+        _ => true,
+    }
+}
+
+/// For the page: which destinations this edition ships and whether each is ready.
 fn destinations() -> Value {
-    Value::Array(edition::DESTINATIONS.iter().map(|d| json!({"id": d, "needs_path": true, "ready": true, "detail": ""})).collect())
+    Value::Array(
+        edition::DESTINATIONS
+            .iter()
+            .map(|d| json!({"id": d, "needs_path": *d != "erp", "ready": dest_ready(d), "detail": ""}))
+            .collect(),
+    )
 }
 
 async fn api_state(State(st): State<S>) -> Response {
@@ -257,7 +282,7 @@ async fn api_state(State(st): State<S>) -> Response {
             "llm_ready": llm::text_llm_ready(),
             "llm_model": g("LLM_MODEL"),
             "vision_ready": llm::vision_ready(),
-            "erp_ready": false,
+            "erp_ready": edition::has("erp") && dest_ready("erp"),
             "destinations": destinations(),
             "edition": edition::ID,
             "app_name": edition::NAME,
@@ -293,7 +318,7 @@ fn export_docs(docs: &[(String, String, crate::table::Table)], path: &Path, mode
 }
 
 async fn destination_send(State(st): State<S>, UrlPath(dest): UrlPath<String>, b: Bytes) -> Response {
-    if dest != "excel" {
+    if !edition::has(&dest) {
         return not_found();
     }
     let body = body_json(&b);
@@ -305,6 +330,10 @@ async fn destination_send(State(st): State<S>, UrlPath(dest): UrlPath<String>, b
     let options = if options.is_null() { json!({}) } else { options };
     if !options.is_object() {
         return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "bad_options"}));
+    }
+    #[cfg(feature = "pro")]
+    if dest != "excel" {
+        return pro::send(st, &dest, docs, options).await;
     }
     let Some(path) = options.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from) else {
         return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "path_required"}));
@@ -329,10 +358,166 @@ async fn destination_send(State(st): State<S>, UrlPath(dest): UrlPath<String>, b
 }
 
 async fn destination_test(UrlPath(dest): UrlPath<String>) -> Response {
-    if dest != "excel" {
+    if !edition::has(&dest) {
         return not_found();
     }
-    Json(json!({"ok": true})).into_response()
+    #[cfg(feature = "pro")]
+    if dest == "erp" {
+        return Json(tokio::task::spawn_blocking(crate::erp::test).await.unwrap()).into_response();
+    }
+    Json(json!({"ok": dest_ready(&dest)})).into_response()
+}
+
+/// Routes and sends of the Pro destinations (SmartAcc DynaMod, AI ERP).
+#[cfg(feature = "pro")]
+mod pro {
+    use super::*;
+    use crate::{dynamod, erp};
+
+    fn owned_docs(store: &Store, docs: Vec<(String, String, crate::table::Table)>) -> Vec<dynamod::OwnedDoc> {
+        docs.into_iter()
+            .map(|(id, name, table)| {
+                let text = store.get(&id).and_then(|d| d.get("text").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+                dynamod::OwnedDoc { id, name, text, table }
+            })
+            .collect()
+    }
+
+    /// One ERP send, as a destination result.
+    fn erp_result(id: &str, r: &erp::SendResult) -> Value {
+        let mut v = json!({"doc_id": id, "ok": r.ok, "state": r.state, "message": r.message});
+        for (k, x) in &r.extra {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    pub async fn send(st: S, dest: &str, docs: Vec<(String, String, crate::table::Table)>, options: Value) -> Response {
+        match dest {
+            "dynamod" => {
+                if !dynamod::ready() {
+                    return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "dm_workbook_missing"}));
+                }
+                let Some(path) = options.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from) else {
+                    return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "path_required"}));
+                };
+                let docs = owned_docs(&st.store, docs);
+                match tokio::task::spawn_blocking(move || dynamod::export(&docs, &path)).await.unwrap() {
+                    Ok((results, info)) => {
+                        for r in &results {
+                            st.store.record_delivery(r["doc_id"].as_str().unwrap_or(""), "dynamod", r["state"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or(""));
+                        }
+                        let mut out = json!({"ok": true, "results": results});
+                        for (k, v) in info.as_object().into_iter().flatten() {
+                            out[k] = v.clone();
+                        }
+                        Json(out).into_response()
+                    }
+                    Err(e) => dm_error(e),
+                }
+            }
+            "erp" => {
+                let store = st.store.clone();
+                let results = tokio::task::spawn_blocking(move || {
+                    let mut out = vec![];
+                    for (id, _, _) in docs {
+                        let Some(d) = store.get(&id) else { continue };
+                        let r = erp::send_one(&d);
+                        store.record_delivery(&id, "erp", &r.state, &r.message);
+                        let stop = r.extra.get("code").and_then(Value::as_str).is_some_and(|c| ["unauthorized", "unreachable", "not_configured"].contains(&c));
+                        out.push(erp_result(&id, &r));
+                        if stop {
+                            break; // the same error for every remaining file
+                        }
+                    }
+                    out
+                })
+                .await
+                .unwrap();
+                Json(json!({"ok": true, "results": results})).into_response()
+            }
+            _ => not_found(),
+        }
+    }
+
+    fn dm_error(e: String) -> Response {
+        let code = if ["dm_workbook_missing", "dm_not_workbook", "path_required"].contains(&e.as_str()) { e } else { format!("dm_failed: {e}") };
+        let status = if code.starts_with("dm_failed") { StatusCode::INTERNAL_SERVER_ERROR } else { StatusCode::BAD_REQUEST };
+        bad(status, json!({"ok": false, "error": code}))
+    }
+
+    /// Selected docs -> 进单整理表 (copy of the user's template) + one import
+    /// file per bill that passes every check.
+    pub async fn dm_export(State(st): State<S>, b: Bytes) -> Response {
+        let body = body_json(&b);
+        let docs = ready_docs(&st.store, body.get("ids").unwrap_or(&Value::Null));
+        if !dynamod::ready() {
+            return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "dm_workbook_missing"}));
+        }
+        if docs.is_empty() {
+            return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "no_ready_docs"}));
+        }
+        let Some(path) = body.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from) else {
+            return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "path_required"}));
+        };
+        let docs = owned_docs(&st.store, docs);
+        match tokio::task::spawn_blocking(move || dynamod::export(&docs, &path)).await.unwrap() {
+            Ok((results, info)) => {
+                for r in &results {
+                    st.store.record_delivery(r["doc_id"].as_str().unwrap_or(""), "dynamod", r["state"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or(""));
+                }
+                let mut out = json!({"ok": true});
+                for (k, v) in info.as_object().into_iter().flatten() {
+                    out[k] = v.clone();
+                }
+                Json(out).into_response()
+            }
+            Err(e) => dm_error(e),
+        }
+    }
+
+    /// Edited 整理表 (saved by Excel) -> import files from 明细 A:E.
+    pub async fn dm_from_workbook(b: Bytes) -> Response {
+        let body = body_json(&b);
+        let path = body.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let p = PathBuf::from(&path);
+        if path.is_empty() || !p.is_file() || pages::ext_of(&p) != ".xlsx" {
+            return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "bad_path"}));
+        }
+        match tokio::task::spawn_blocking(move || dynamod::from_workbook(&p)).await.unwrap() {
+            Ok(v) => Json(v).into_response(),
+            Err(e) => dm_error(e),
+        }
+    }
+
+    pub async fn erp_ping() -> Response {
+        Json(tokio::task::spawn_blocking(erp::test).await.unwrap()).into_response()
+    }
+
+    pub async fn erp_send(State(st): State<S>, UrlPath(id): UrlPath<String>) -> Response {
+        let Some(d) = st.store.get(&id) else { return not_found() };
+        let store = st.store.clone();
+        let r = tokio::task::spawn_blocking(move || {
+            let r = erp::send_one(&d);
+            store.set_erp(&id, &r.state, &r.message, r.extra.get("erp_id").cloned());
+            store.record_delivery(&id, "erp", &r.state, &r.message);
+            r
+        })
+        .await
+        .unwrap();
+        if !r.ok {
+            let mut v = json!({"ok": false, "state": "failed", "error": r.message});
+            if let Some(c) = r.extra.get("code") {
+                v["code"] = c.clone();
+            }
+            return Json(v).into_response();
+        }
+        let mut v = json!({"ok": true, "state": r.state});
+        for (k, x) in &r.extra {
+            v[k] = x.clone();
+        }
+        Json(v).into_response()
+    }
 }
 
 async fn export_route(State(st): State<S>, b: Bytes) -> Response {
@@ -507,6 +692,19 @@ async fn put_table(State(st): State<S>, UrlPath(id): UrlPath<String>, b: Bytes) 
     }
 }
 
+/// Save the user's corrected OCR text.
+async fn put_text(State(st): State<S>, UrlPath(id): UrlPath<String>, b: Bytes) -> Response {
+    let body = body_json(&b);
+    let Some(text) = body.get("text").and_then(Value::as_str).map(str::to_string) else {
+        return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "bad_text"}));
+    };
+    let store = st.store.clone();
+    match tokio::task::spawn_blocking(move || store.update_text(&id, &text)).await.unwrap() {
+        Some(t) => Json(json!({"ok": true, "text": t})).into_response(),
+        None => not_found(),
+    }
+}
+
 async fn redo(State(st): State<S>, UrlPath(id): UrlPath<String>, b: Bytes) -> Response {
     let body = body_json(&b);
     let kind = if body.get("kind").and_then(Value::as_str) == Some("full") { "full" } else { "ai" };
@@ -553,7 +751,10 @@ async fn post_settings(b: Bytes) -> Response {
         let s = |k: &str| body.get(k).filter(|v| !v.is_null()).map(crate::table::pystr).unwrap_or_default();
         // A saved key is only ever sent to the host it was entered for: moving
         // an endpoint to another host requires typing the key again.
-        for (url_k, key_k) in [("LLM_BASE_URL", "LLM_API_KEY"), ("VISION_BASE_URL", "VISION_API_KEY")] {
+        for (url_k, key_k) in [("LLM_BASE_URL", "LLM_API_KEY"), ("VISION_BASE_URL", "VISION_API_KEY"), ("ERP_URL", "ERP_TOKEN")] {
+            if !config::is_key(url_k) {
+                continue; // a destination this edition does not ship
+            }
             let new_url = s(url_k).trim().to_string();
             let old_host = host_of(&config::get(url_k));
             if !new_url.is_empty()

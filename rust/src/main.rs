@@ -1,4 +1,5 @@
-//! Doc2Excel (public edition), Rust build.
+//! Doc2Excel, Rust build: the public edition, or "Doc2Excel Pro" with
+//! `--features pro` (see edition.rs).
 //!
 //! GUI by default; `--process FILE... --out OUT.xlsx [--mode per_doc|combined|both]`
 //! runs headless; `--server-only` serves the page without a window (development).
@@ -6,8 +7,12 @@
 
 mod cli;
 mod config;
+#[cfg(feature = "pro")]
+mod dynamod;
 mod edition;
 mod enhance;
+#[cfg(feature = "pro")]
+mod erp;
 mod exporter;
 mod keystore;
 mod layout;
@@ -21,6 +26,8 @@ mod structure;
 mod table;
 mod updater;
 mod web;
+#[cfg(feature = "pro")]
+mod xlsxedit;
 #[cfg(windows)]
 mod window;
 
