@@ -100,7 +100,8 @@ jobs:
       - name: Build exe + installer
         shell: pwsh
         run: |
-          .\rust\build.ps1 -Version ${{ steps.v.outputs.version }} -Edition ${{ steps.v.outputs.edition }}
+          # -Release: only these builds use the real settings name (local builds are "dev")
+          .\rust\build.ps1 -Version ${{ steps.v.outputs.version }} -Edition ${{ steps.v.outputs.edition }} -Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not (Test-Path "dist\Doc2Excel-Setup-${{ steps.v.outputs.version }}.exe")) { throw "installer missing" }
 
@@ -114,27 +115,35 @@ jobs:
         shell: pwsh
         run: |
           $env:D2X_AI_MODE = "offline"; $env:D2X_OCR_MODE = "local"
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\smoke-appdata"  # keep the runner's real settings untouched
           $p = Start-Process dist\Doc2Excel.exe -ArgumentList "--process","samples\sample_invoice.png","--out","$env:RUNNER_TEMP\smoke.xlsx" -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path "$env:RUNNER_TEMP\smoke.xlsx")) { throw "exe smoke test failed ($($p.ExitCode))" }
 
-      - name: Key store test (built exe moves a .env key into Credential Manager)
+      - name: Settings move test (old per-folder .env + key -> per-user settings file + Credential Manager)
         shell: pwsh
         run: |
           $env:D2X_AI_MODE = "offline"; $env:D2X_OCR_MODE = "local"
           $id = "${{ steps.v.outputs.app_id }}"
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\ks-appdata"
           $d = "$env:RUNNER_TEMP\kstest"; New-Item -ItemType Directory $d | Out-Null
-          Copy-Item dist\Doc2Excel.exe $d
-          Set-Content "$d\.env" "LLM_API_KEY=sk-ci-test-key`n" -Encoding utf8
-          foreach ($i in 1..2) {  # 1st run moves the key, 2nd run reads it back
+          Copy-Item dist\Doc2Excel.exe, dist\*.dll $d
+          # what a 1.5.x install left next to its exe
+          Set-Content "$d\.env" "LLM_API_KEY=sk-ci-test-key`nLLM_MODEL=ci-moved-model`n" -Encoding utf8
+          foreach ($i in 1..2) {  # 1st run moves the settings, 2nd run reads them back
             $p = Start-Process "$d\Doc2Excel.exe" -ArgumentList "--process","samples\sample_invoice.png","--out","$d\o$i.xlsx" -PassThru
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "exe hung (run $i)" }
             if ($p.ExitCode -ne 0) { throw "exe failed (run $i): $($p.ExitCode)" }
           }
-          if ((Get-Content "$d\.env" -Raw) -match "sk-ci-test-key") { throw "key still in .env" }
+          $settings = "$env:LOCALAPPDATA\$id\settings.env"
+          if (-not (Test-Path $settings)) { throw "per-user settings file $settings not created" }
+          $text = Get-Content $settings -Raw
+          if ($text -notmatch "LLM_MODEL=ci-moved-model") { throw "setting not moved into $settings" }
+          if ($text -match "sk-ci-test-key") { throw "key in plain text in $settings" }
+          if ((Get-Content "$d\.env" -Raw) -match "sk-ci-test-key") { throw "key still in plain text in the old .env" }
           $list = cmdkey /list | Out-String
-          if ($list -notmatch [regex]::Escape("${id}:LLM_API_KEY:$d")) { throw "key not in Credential Manager" }
-          cmdkey /delete:"${id}:LLM_API_KEY:$d" | Out-Null
-          Write-Host "key store OK"
+          if ($list -notmatch [regex]::Escape("target=${id}:LLM_API_KEY") + "\s") { throw "key not in Credential Manager as ${id}:LLM_API_KEY" }
+          cmdkey /delete:"${id}:LLM_API_KEY" | Out-Null
+          Write-Host "settings move OK"
 
       - name: Installer test (silent install + uninstall)
         shell: pwsh
@@ -156,6 +165,16 @@ jobs:
           if (Test-Path "$dir\Doc2Excel.exe") { throw "Doc2Excel.exe still there after uninstall" }
           if (Test-Path $key) { throw "uninstall key left" }
           Write-Host "silent install + uninstall OK ($name in $dir)"
+
+      - name: Upgrade check (previous release -> this build keeps settings and keys)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          .\tests\upgrade_check.ps1 -NewSetup "dist\Doc2Excel-Setup-$v.exe" -Version $v `
+            -AppId "${{ steps.v.outputs.app_id }}" -Repo "${{ steps.v.outputs.repo }}"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v6
         with:

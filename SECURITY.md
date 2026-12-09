@@ -41,7 +41,7 @@ vulnerabilities** in the pinned dependencies.
 - Decompression-bomb images fail with an error, and the worker keeps running.
 - PDFs are capped at 30 pages.
 - XSS: file names, OCR text and AI output are HTML-escaped in the UI. A file named `<img onerror=...>` renders as text.
-- Secrets: API keys are kept in Windows Credential Manager (DPAPI, current user, `CRED_PERSIST_LOCAL_MACHINE`), named per install folder; plain-text keys found in `.env` are moved there and blanked (`tests/keystore_test.py`). They are never returned by any API or shown in Settings, and never logged.
+- Secrets: API keys are kept in Windows Credential Manager (DPAPI, current user, `CRED_PERSIST_LOCAL_MACHINE`), one set per Windows user (`Doc2Excel:<KEY>`; up to 1.5.2 per install folder, moved over on first start); plain-text keys found in a settings file are moved there and blanked (`tests/keystore_test.py`, `tests/rust_server_test.py`, release workflow "Settings move test"). They are never returned by any API or shown in Settings, and never logged.
 - Updates: only HTTPS release assets of `github.com/weilun9/doc2excel` are downloaded, checked against the size and sha256 digest GitHub reports, then installed (`tests/updater_test.py`).
 
 ## Residual risks (accepted)

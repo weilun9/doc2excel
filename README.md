@@ -55,15 +55,14 @@ only.
 
 **Installer:** run `Doc2Excel-Setup-<version>.exe`. It installs for the current
 user only (no admin) into `%LOCALAPPDATA%\Programs\Doc2Excel`, adds Start menu
-and desktop shortcuts, and keeps your existing `.env` when upgrading. Settings
-then live in `%LOCALAPPDATA%\Programs\Doc2Excel\.env`.
+and desktop shortcuts. Settings and API keys belong to your Windows user, not
+to a folder, so every update, reinstall or portable copy uses the same ones
+(see **Data locations**).
 
 **Or without installing:**
 
-1. Put `Doc2Excel.exe` in any folder, for example `F:\Apps\Doc2Excel\`.
-2. Copy `.env.example` to `.env` in the **same folder** as the exe and fill in
-   your key (see below). You can also skip this and use **Settings** in the app,
-   which writes the same file.
+1. Put `Doc2Excel.exe` (and the `*.dll` files beside it) in any folder.
+2. Open **Settings** in the app and fill in your key (see below).
 3. Double-click `Doc2Excel.exe`. The first launch takes a few seconds to unpack.
 4. The first time it runs, Windows Firewall asks whether Doc2Excel may use the
    network. Allow **Private networks** so your phone can reach it on Wi-Fi.
@@ -149,15 +148,22 @@ and `Doc2Excel.exe --from-worksheet 整理.xlsx`.
 
 API keys (`LLM_API_KEY`, `VISION_API_KEY`, `ERP_TOKEN`) are stored in
 **Windows Credential Manager**, encrypted for your Windows user, under names
-like `Doc2Excel:LLM_API_KEY:<install folder>`. They are not in the code and not
-in `.env`, and the Settings screen never shows a saved key back. A copy of
-`.env`, a backup, or another Windows account gets no key.
+like `Doc2Excel:LLM_API_KEY`. They are not in the code and not in the settings
+file, and the Settings screen never shows a saved key back. A copy of the
+settings file, a backup, or another Windows account gets no key.
 
-Enter keys in **Settings**, or type them into `.env` as below: on the next start
-Doc2Excel moves them into Credential Manager and blanks the line. Uninstalling
-keeps the keys so a reinstall still has them. To remove them, delete the
-`Doc2Excel:` entries in Control Panel > Credential Manager > Windows Credentials.
-If Credential Manager can't be used, keys stay in `.env` and Settings says so.
+Enter keys in **Settings**, or type them into `settings.env` as below: on the
+next start Doc2Excel moves them into Credential Manager and blanks the line.
+Uninstalling keeps settings and keys so a reinstall still has them. To remove
+the keys, delete the `Doc2Excel:` entries in Control Panel > Credential Manager
+> Windows Credentials. If Credential Manager can't be used, keys stay in the
+settings file and Settings says so.
+
+**From versions up to 1.5.2:** they kept settings in a `.env` next to the exe
+and keys under `Doc2Excel:<KEY>:<exe folder>`, so a copy run from another folder
+had none. The first start of a newer version moves them automatically: for each
+key the most recently saved one, for each setting the newest non-default value
+from any of those old `.env` files. The old entries are left in place.
 
 ```ini
 # Text LLM that builds the table (any OpenAI-compatible API)
@@ -184,8 +190,9 @@ come back online.
 
 | What | Where |
 |---|---|
-| Settings | `.env` next to `Doc2Excel.exe` |
-| API keys | Windows Credential Manager (`Doc2Excel:…` entries; public edition `Doc2ExcelApp:…`) |
+| Settings | `%LOCALAPPDATA%\Doc2Excel\settings.env` (public edition `Doc2ExcelApp`) |
+| API keys | Windows Credential Manager (`Doc2Excel:<KEY>`; public edition `Doc2ExcelApp:<KEY>`) |
+| Development builds | everything under `Doc2Excel-dev` instead, title shows "(dev)" |
 | Imported files, previews, session state | `%LOCALAPPDATA%\Doc2Excel\` (public edition `Doc2ExcelApp`) |
 | Watched folder (default) | `Documents\Doc2Excel\Inbox` (public edition `Documents\Doc2ExcelApp\Inbox`) |
 | Log (exe only) | `%LOCALAPPDATA%\Doc2Excel\doc2excel.log` (public edition `Doc2ExcelApp`) |

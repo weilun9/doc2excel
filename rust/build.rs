@@ -2,6 +2,7 @@
 // turns on per-monitor DPI awareness and modern common controls.
 fn main() {
     println!("cargo:rerun-if-env-changed=D2X_VERSION");
+    println!("cargo:rerun-if-env-changed=D2X_CHANNEL");
     println!("cargo:rerun-if-changed=../assets/icon.ico");
     println!("cargo:rerun-if-changed=vendor/pdfium/bin/pdfium.dll");
     if !std::path::Path::new("vendor/pdfium/bin/pdfium.dll").exists() {

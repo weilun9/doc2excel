@@ -30,9 +30,10 @@ TMP = Path(tempfile.mkdtemp(prefix="d2x_rs_"))
 PORT = 18900 + os.getpid() % 80
 FAKE_KEY = "sk-test-" + uuid.uuid4().hex
 
-(TMP / ".env").write_text(
+SETTINGS = TMP / "settings.env"  # the per-user settings file (D2X_SETTINGS_DIR)
+SETTINGS.write_text(
     f"LLM_BASE_URL=https://api.deepseek.com\nLLM_API_KEY={FAKE_KEY}\nLLM_MODEL=deepseek-chat\n", encoding="utf-8")
-env = dict(os.environ, LOCALAPPDATA=str(TMP / "appdata"), D2X_BASE_DIR=str(TMP), D2X_KEYSTORE="memory",
+env = dict(os.environ, LOCALAPPDATA=str(TMP / "appdata"), D2X_BASE_DIR=str(TMP), D2X_SETTINGS_DIR=str(TMP), D2X_KEYSTORE="memory",
            D2X_AI_MODE="offline", D2X_SERVER_PORT=str(PORT), D2X_WATCH_DIR=str(TMP / "watch"), USERPROFILE=str(TMP))
 proc = subprocess.Popen([str(EXE), "--server-only"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                         encoding="utf-8")
@@ -144,7 +145,7 @@ def pro_checks(ids):
     url = f"http://127.0.0.1:{srv.server_address[1]}"
     st, _, body = req("POST", "/api/settings", headers=K, body=json.dumps({"ERP_URL": url, "ERP_TOKEN": "bad"}))
     check("ERP token is a secret", st == 200 and json.loads(body).get("ERP_TOKEN_SET") is True and "bad" not in body.decode()
-          and "ERP_TOKEN=bad" not in (TMP / ".env").read_text(encoding="utf-8"))
+          and "ERP_TOKEN=bad" not in SETTINGS.read_text(encoding="utf-8"))
     st, _, body = req("POST", "/api/settings", headers=K, body=json.dumps({"ERP_URL": "https://evil.example"}))
     check("moving the ERP host needs the token again", st == 400 and json.loads(body)["field"] == "ERP_TOKEN")
     st, _, body = req("POST", "/api/destinations/erp/test", headers=K, body=b"{}")
@@ -251,7 +252,7 @@ try:
     sv = json.loads(body)
     check("settings never return a key", FAKE_KEY not in body.decode() and sv.get("LLM_API_KEY_SET") is True
           and "LLM_API_KEY" not in sv)
-    check("plain-text key moved out of .env", FAKE_KEY not in (TMP / ".env").read_text(encoding="utf-8"))
+    check("plain-text key moved out of .env", FAKE_KEY not in SETTINGS.read_text(encoding="utf-8"))
     st, _, body = req("POST", "/api/settings", headers=K,
                       body=json.dumps({"LLM_BASE_URL": "https://evil.example/v1", "LLM_API_KEY": ""}))
     check("moving the AI host needs the key again", st == 400 and json.loads(body)["error"] == "key_required")
@@ -259,9 +260,9 @@ try:
     check("display names refused as model IDs", st == 400 and json.loads(body)["error"] == "bad_model")
     st, _, body = req("POST", "/api/settings", headers=K, body=json.dumps({"UI_LANG": "en", "BOGUS": "x"}))
     check("settings save known keys only", st == 200 and json.loads(body)["UI_LANG"] == "en"
-          and "BOGUS" not in (TMP / ".env").read_text(encoding="utf-8"))
+          and "BOGUS" not in SETTINGS.read_text(encoding="utf-8"))
     st, _, body = req("POST", "/api/settings", headers=K, body=json.dumps({"ERP_URL": "http://x", "DYNAMOD_OUT_DIR": "C:\\x"}))
-    env_text = (TMP / ".env").read_text(encoding="utf-8")
+    env_text = SETTINGS.read_text(encoding="utf-8")
     if PRO:
         check("Pro settings: DynaMod + ERP keys", st == 200 and "DYNAMOD_OUT_DIR=C:\\x" in env_text and "ERP_URL=http://x" in env_text
               and json.loads(body).get("ERP_TOKEN_SET") is False and json.loads(body).get("DYNAMOD_LOCATION") == "HQ")

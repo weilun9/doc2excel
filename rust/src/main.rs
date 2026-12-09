@@ -77,7 +77,7 @@ fn claim_single_instance() -> bool {
             std::mem::forget(m); // held until the process exits
             return true;
         }
-        if let Ok(hwnd) = FindWindowW(None, &HSTRING::from(edition::NAME)) {
+        if let Ok(hwnd) = FindWindowW(None, &HSTRING::from(edition::title())) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
         }
@@ -137,6 +137,10 @@ fn main() {
     }
     if args.iter().any(|a| a == "--version") {
         println!("{}", edition::VERSION);
+        return;
+    }
+    if args.iter().any(|a| a == "--channel") {
+        println!("{}", edition::channel()); // release | dev (build.ps1 checks it)
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--process") {

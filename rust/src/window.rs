@@ -141,7 +141,7 @@ pub fn run(port: u16, selftest: bool) -> anyhow::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
-        .with_title(edition::NAME)
+        .with_title(edition::title())
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(1000.0, 640.0))
         .with_window_icon(icon())

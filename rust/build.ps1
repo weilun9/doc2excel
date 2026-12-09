@@ -5,9 +5,15 @@
 # Output: dist\Doc2Excel.exe (one file: OCR models, ONNX Runtime, PDFium and
 # the page are inside) and, if NSIS is installed, dist\Doc2Excel-Setup-<ver>.exe
 # from the same installer\doc2excel.nsi the Python builds use.
+#
+# -Release marks the build as a release (only the release workflow passes it).
+# Without it the exe is a development build: title "... (dev)", and its own
+# settings, keys and documents (%LOCALAPPDATA%\<id>-dev, Credential Manager
+# <id>-dev:<KEY>), so a test build never takes or leaves the real ones.
 param(
     [string]$Version = "0.0.0",
-    [ValidateSet("public", "internal")][string]$Edition = "public"
+    [ValidateSet("public", "internal")][string]$Edition = "public",
+    [switch]$Release
 )
 Set-Location $PSScriptRoot
 if ($Version -notmatch '^\d+(\.\d+){1,3}$') { Write-Host "Bad -Version '$Version' (expected e.g. 1.1.0)"; exit 1 }
@@ -17,10 +23,13 @@ $ed = @{ public   = @{ id = "Doc2ExcelApp"; name = "Doc2Excel";     features = @
 powershell -ExecutionPolicy Bypass -File fetch-pdfium.ps1
 if ($LASTEXITCODE -ne 0) { Write-Host "PDFium download FAILED"; exit 1 }
 Write-Host "Edition: $Edition ($($ed.name))"
+$channel = if ($Release) { "release" } else { "dev" }
+Write-Host "Channel: $channel"
 $env:D2X_VERSION = $Version
+$env:D2X_CHANNEL = $channel
 cargo build --release --locked @($ed.features)
 $code = $LASTEXITCODE
-Remove-Item Env:\D2X_VERSION
+Remove-Item Env:\D2X_VERSION, Env:\D2X_CHANNEL
 if ($code -ne 0) { Write-Host "Build FAILED ($code)"; exit $code }
 $root = Split-Path $PSScriptRoot -Parent
 New-Item -ItemType Directory -Force "$root\dist" | Out-Null
@@ -48,6 +57,8 @@ foreach ($dll in $vcrt) {
 Write-Host "VC++ runtime DLLs from $crtDir"
 $ver = (& "$root\dist\Doc2Excel.exe" --version | Out-String).Trim()
 if ($ver -ne $Version) { Write-Host "Built exe reports version '$ver', expected '$Version'"; exit 1 }
+$ch = (& "$root\dist\Doc2Excel.exe" --channel | Out-String).Trim()
+if ($ch -ne $channel) { Write-Host "Built exe reports channel '$ch', expected '$channel'"; exit 1 }
 Write-Host "Built: $(Resolve-Path $root\dist\Doc2Excel.exe) ($([math]::Round((Get-Item $root\dist\Doc2Excel.exe).Length / 1MB, 1)) MB)"
 $nsis = Get-Command makensis -ErrorAction SilentlyContinue
 if (-not $nsis -and (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }

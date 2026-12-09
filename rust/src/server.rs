@@ -287,6 +287,7 @@ async fn api_state(State(st): State<S>) -> Response {
             "edition": edition::ID,
             "app_name": edition::NAME,
             "version": edition::VERSION,
+            "channel": edition::channel(),
         })
     })
     .await

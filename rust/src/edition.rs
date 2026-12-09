@@ -46,3 +46,39 @@ pub const VERSION: &str = match option_env!("D2X_VERSION") {
 pub fn has(destination: &str) -> bool {
     DESTINATIONS.contains(&destination)
 }
+
+/// True only for builds made by the release workflow (`build.ps1 -Release`
+/// sets D2X_CHANNEL=release). Every other build (cargo run, a local
+/// build.ps1, test builds left in dist\) is a development build.
+pub fn is_release() -> bool {
+    matches!(option_env!("D2X_CHANNEL"), Some("release"))
+}
+
+pub fn channel() -> &'static str {
+    if is_release() {
+        "release"
+    } else {
+        "dev"
+    }
+}
+
+/// Name of this build's settings, API keys and document data. A development
+/// build gets its own ("Doc2Excel-dev"), so trying out a test build can never
+/// leave the user's real settings behind where the installed app does not
+/// look (what happened when keys were entered in a dist\ test build).
+pub fn settings_id() -> String {
+    if is_release() {
+        APP_ID.to_string()
+    } else {
+        format!("{APP_ID}-dev")
+    }
+}
+
+/// Window title; development builds say so.
+pub fn title() -> String {
+    if is_release() {
+        NAME.to_string()
+    } else {
+        format!("{NAME} (dev)")
+    }
+}
