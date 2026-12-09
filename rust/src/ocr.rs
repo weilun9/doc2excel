@@ -40,10 +40,25 @@ struct Engine {
 
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
 
+/// Microsoft's official onnxruntime.dll (rust/fetch-onnxruntime.ps1), carried
+/// inside the exe and loaded at run time. Not a static ONNX Runtime: the
+/// prebuilt static library the `ort` crate downloads is compiled for AVX
+/// CPUs, and its start-up code alone crashed the whole app (0xC000001D,
+/// illegal instruction) on CPUs without AVX such as the Pentium G3260.
+/// Microsoft's build picks AVX/AVX2 kernels at run time and also runs on
+/// SSE-only CPUs (as the Python builds, which used it, did).
+const ONNXRUNTIME_DLL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/onnxruntime/onnxruntime.dll"));
+
 fn engine() -> Result<&'static Engine, String> {
     ENGINE
         .get_or_init(|| {
-            let env = ort::init().with_name("doc2excel").with_telemetry(false).build().map_err(|e| e.to_string())?;
+            let dll = pages::unpack_dll("onnxruntime", ONNXRUNTIME_DLL).map_err(|e| format!("OCR engine: {e}"))?;
+            let env = ort::init_from(&dll)
+                .map_err(|e| format!("OCR engine: {e}"))?
+                .with_name("doc2excel")
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| e.to_string())?;
             let load = |bytes: &[u8]| -> Result<Session, String> {
                 Session::builder(&env).map_err(|e| e.to_string())?.commit_from_memory(bytes).map_err(|e| e.to_string())
             };

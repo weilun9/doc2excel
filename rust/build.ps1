@@ -22,6 +22,8 @@ $ed = @{ public   = @{ id = "Doc2ExcelApp"; name = "Doc2Excel";     features = @
          internal = @{ id = "Doc2Excel";    name = "Doc2Excel Pro"; features = @("--features", "pro") } }[$Edition]
 powershell -ExecutionPolicy Bypass -File fetch-pdfium.ps1
 if ($LASTEXITCODE -ne 0) { Write-Host "PDFium download FAILED"; exit 1 }
+powershell -ExecutionPolicy Bypass -File fetch-onnxruntime.ps1
+if ($LASTEXITCODE -ne 0) { Write-Host "ONNX Runtime download FAILED"; exit 1 }
 Write-Host "Edition: $Edition ($($ed.name))"
 $channel = if ($Release) { "release" } else { "dev" }
 Write-Host "Channel: $channel"

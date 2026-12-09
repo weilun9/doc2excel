@@ -39,8 +39,15 @@ documents. The public build carries none of the Pro code.
 | `sources.rs`, `updater.rs` | watched folder, WIA scanner, LAN addresses, self-update | `sources.py`, `updater.py` |
 
 The OCR models are RapidOCR's (`models/`, PaddleOCR PP-OCRv4, Apache-2.0) and
-are compiled into the exe, as are ONNX Runtime (static) and `pdfium.dll`
-(unpacked once into `%LOCALAPPDATA%\Doc2ExcelApp\bin`).
+are compiled into the exe, as are Microsoft's `onnxruntime.dll`
+(`fetch-onnxruntime.ps1`) and `pdfium.dll` (`fetch-pdfium.ps1`), both unpacked
+once into `%LOCALAPPDATA%\<id>\bin` and loaded at run time.
+
+ONNX Runtime is NOT linked statically: the static library the `ort` crate
+downloads is compiled for AVX CPUs, and 1.5.0-1.5.3 crashed at start-up
+(0xC000001D) on PCs without AVX (Intel Pentium G3260). Microsoft's DLL picks
+its AVX kernels at run time. `tests/cpu_compat_check.py` (release workflow)
+fails any build whose start-up code uses AVX.
 
 ## Build and test
 

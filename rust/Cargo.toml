@@ -23,7 +23,9 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "tiff", "webp", "gif", "ico"] }
 imageproc = { version = "0.27", default-features = false }
 ndarray = "0.17"
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-native", "api-24"] }
+# load-dynamic: Microsoft's onnxruntime.dll, embedded and loaded at run time
+# (see ocr.rs; the static prebuilt library needs an AVX CPU).
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-24"] }
 pdfium-render = { version = "0.9", default-features = false, features = ["image_latest", "thread_safe", "pdfium_latest"] }
 qrcode = { version = "0.15", default-features = false }
 rand = "0.9"

@@ -8,6 +8,10 @@ fn main() {
     if !std::path::Path::new("vendor/pdfium/bin/pdfium.dll").exists() {
         panic!("vendor/pdfium/bin/pdfium.dll is missing: run rust/fetch-pdfium.ps1 first");
     }
+    println!("cargo:rerun-if-changed=vendor/onnxruntime/onnxruntime.dll");
+    if !std::path::Path::new("vendor/onnxruntime/onnxruntime.dll").exists() {
+        panic!("vendor/onnxruntime/onnxruntime.dll is missing: run rust/fetch-onnxruntime.ps1 first");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

@@ -114,15 +114,21 @@ static PDFIUM: OnceLock<Result<Mutex<Pdfium>, String>> = OnceLock::new();
 const PDFIUM_DLL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/pdfium/bin/pdfium.dll"));
 
 fn pdfium_path() -> std::io::Result<PathBuf> {
+    unpack_dll("pdfium", PDFIUM_DLL)
+}
+
+/// Write a DLL carried inside the exe to `<data>\bin\<name>-<hash>.dll` (once
+/// per content, so versions never mix) and return its path.
+pub(crate) fn unpack_dll(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use sha2::Digest;
-    let h = sha2::Sha256::digest(PDFIUM_DLL);
+    let h = sha2::Sha256::digest(bytes);
     let tag: String = h.iter().take(6).map(|b| format!("{b:02x}")).collect();
     let dir = config::data_dir().join("bin");
-    let path = dir.join(format!("pdfium-{tag}.dll"));
-    if !path.exists() || std::fs::metadata(&path)?.len() != PDFIUM_DLL.len() as u64 {
+    let path = dir.join(format!("{name}-{tag}.dll"));
+    if !path.exists() || std::fs::metadata(&path)?.len() != bytes.len() as u64 {
         std::fs::create_dir_all(&dir)?;
-        let tmp = dir.join(format!("pdfium-{tag}.{}.tmp", std::process::id()));
-        std::fs::write(&tmp, PDFIUM_DLL)?;
+        let tmp = dir.join(format!("{name}-{tag}.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, bytes)?;
         if std::fs::rename(&tmp, &path).is_err() {
             let _ = std::fs::remove_file(&tmp); // another process won the race
         }

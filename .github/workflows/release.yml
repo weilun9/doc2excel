@@ -87,6 +87,7 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           .\fetch-pdfium.ps1
+          .\fetch-onnxruntime.ps1
           cargo test --release --locked
           if ($LASTEXITCODE) { throw "cargo test (public) failed" }
           cargo test --release --locked --features pro
@@ -104,6 +105,13 @@ jobs:
           .\rust\build.ps1 -Version ${{ steps.v.outputs.version }} -Edition ${{ steps.v.outputs.edition }} -Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not (Test-Path "dist\Doc2Excel-Setup-${{ steps.v.outputs.version }}.exe")) { throw "installer missing" }
+
+      - name: CPU check (starts on PCs without AVX, e.g. Pentium G3260)
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\pip install -q pefile capstone
+          .\.venv\Scripts\python tests\cpu_compat_check.py dist\Doc2Excel.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Server test of the built exe (security, API, and the edition's destinations)
         shell: pwsh
