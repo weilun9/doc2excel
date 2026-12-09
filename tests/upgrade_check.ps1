@@ -128,3 +128,4 @@ try {
 }
 if ($failures.Count) { Write-Host "`nUPGRADE CHECK FAILED: $($failures.Count) problem(s)"; exit 1 }
 Write-Host "`nupgrade check OK"
+exit 0  # not the exit code of the last cleanup command (cmdkey /delete of a key that never existed)
