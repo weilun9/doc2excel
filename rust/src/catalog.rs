@@ -287,7 +287,8 @@ static CATALOGS: LazyLock<Vec<Arc<Catalog>>> = LazyLock::new(|| FILES.iter().map
 /// documents), else the supplier's items in the user's DynaMod stock export.
 pub fn for_text(text: &str) -> Option<Arc<Catalog>> {
     let up = dynamod::norm_key(text).replace(' ', "");
-    let hit = |c: &&Arc<Catalog>| c.keywords.iter().any(|k| up.contains(k.as_str()));
+    let letters = alnum(text);
+    let hit = |c: &&Arc<Catalog>| c.keywords.iter().any(|k| up.contains(k.as_str()) || letters.contains(k.as_str()));
     if let Some(c) = CATALOGS.iter().find(hit) {
         return Some(c.clone());
     }
@@ -325,6 +326,8 @@ enum Col {
     Desc,
     Cost,
     Supplier,
+    /// DynaMod's stock Group: set up as one group per supplier
+    Group,
 }
 
 /// What a header cell names (None: a column we do not use).
@@ -332,7 +335,9 @@ fn column_kind(header: &str) -> Option<Col> {
     let h: String = header.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     let h = h.split_whitespace().collect::<Vec<_>>().join(" ");
     let has = |w: &str| h.contains(w);
-    if has("barcode") || has("bar code") || h == "upc" || h == "ean" {
+    if h == "group description" || h == "group desc" || h == "group name" {
+        Some(Col::Group)
+    } else if has("barcode") || has("bar code") || h == "upc" || h == "ean" {
         Some(Col::Barcode)
     } else if has("supplier") || has("creditor") || has("vendor") {
         Some(Col::Supplier)
@@ -347,13 +352,20 @@ fn column_kind(header: &str) -> Option<Col> {
     }
 }
 
+/// Letters and digits only, upper case: "QIN LONG (M) SDN. BHD." -> "QINLONGMSDNBHD".
+fn alnum(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_uppercase).collect()
+}
+
 /// Words that identify a supplier in a document: its name without the
-/// company-type words ("MIGHTY BAKERY SDN BHD" -> "MIGHTYBAKERY").
+/// company-type words, letters and digits only ("QIN LONG (M) SDN.BHD." and
+/// "SOUTHERN LOT STATIONERY (M) S/B" -> "QINLONG", "SOUTHERNLOTSTATIONERY").
 fn supplier_key(name: &str) -> Option<String> {
-    const LEGAL: &[&str] = &["SDN", "BHD", "S/B", "SB", "(M)", "M", "PLT", "LTD", "LIMITED", "CO", "CO.", "BERHAD", "SENDIRIAN"];
-    let words: Vec<String> = name.to_uppercase().split_whitespace().filter(|w| !LEGAL.contains(w)).map(str::to_string).collect();
-    let key = dynamod::norm_key(&words.join(" ")).replace(' ', "");
-    (key.chars().count() >= 5).then_some(key)
+    const LEGAL: &[&str] = &["SDN", "BHD", "SB", "PLT", "LTD", "LIMITED", "CO", "BERHAD", "SENDIRIAN", "ENTERPRISE", "ENT"];
+    let spaced: String = name.to_uppercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    // single letters: the M of "(M)", the S and B of "S/B"
+    let key: String = spaced.split_whitespace().filter(|w| w.chars().count() > 1 && !LEGAL.contains(w)).collect();
+    (key.chars().count() >= 6).then_some(key)
 }
 
 /// Read a DynaMod stock export (.xlsx / .xls): every sheet, header row found
@@ -385,7 +397,7 @@ pub fn read_stock(path: &Path) -> Result<StockList, String> {
         found_header = true;
         let first = |k: Col| cols.iter().position(|c| *c == Some(k));
         let bc_cols: Vec<usize> = cols.iter().enumerate().filter(|(_, c)| **c == Some(Col::Barcode)).map(|(i, _)| i).collect();
-        let (id_col, desc_col, cost_col, sup_col) = (first(Col::StockId), first(Col::Desc), first(Col::Cost), first(Col::Supplier));
+        let (id_col, desc_col, cost_col, sup_col) = (first(Col::StockId), first(Col::Desc), first(Col::Cost), first(Col::Supplier).or(first(Col::Group)));
         let at = |r: &Vec<String>, c: Option<usize>| c.and_then(|c| r.get(c)).cloned().unwrap_or_default();
         // a multi-barcode list repeats a stock's description only on its first row
         let (mut last_id, mut last_desc) = (String::new(), String::new());
@@ -825,7 +837,7 @@ mod tests {
         let mut wb = Workbook::new();
         let ws = wb.add_worksheet();
         ws.write(0, 0, "Stock Listing").unwrap();
-        for (c, h) in ["Stock ID", "Description", "Bar Code", "Unit Cost", "Main Supplier"].iter().enumerate() {
+        for (c, h) in ["Stock ID", "Description", "Bar Code", "Unit Cost", "Group ID", "Group Description"].iter().enumerate() {
             ws.write(2, c as u16, *h).unwrap();
         }
         let rows: &[(&str, &str, f64, f64, &str)] = &[
@@ -833,7 +845,9 @@ mod tests {
             ("", "", 955699622999.0, 0.0, ""),
             ("955699611128", "1PC C/CAKE CHOCOLATE", 0.0, 1.0, "MIGHTY BAKERY SDN BHD"),
             ("ABC-1", "NO BARCODE ITEM", 0.0, 2.0, "SOMEONE TRADING"),
-            ("G-001", "GARDENIA ORIGINAL CLASSIC 400G", 9556440000123.0, 3.5, "GARDENIA BAKERIES (KL) SDN BHD"),
+            ("11-23-002-0", "TEMBAKAU HITAM 20G", 955797950021.0, 4.0, "QIN LONG (M) SDN.BHD."),
+            ("955797250603", "MAS A4 SCIENCE EXERCISE BOOK", 955797250603.0, 1.9, "SOUTHERN LOT STATIONERY (M) S/B"),
+            ("955798400201", "JOY JUICE ASAM JAWA DRINK 310ML", 955798400201.0, 0.85, "NA"),
         ];
         for (i, (id, desc, bc, cost, sup)) in rows.iter().enumerate() {
             let r = 3 + i as u32;
@@ -845,16 +859,18 @@ mod tests {
             if *cost > 0.0 {
                 ws.write(r, 3, *cost).unwrap();
             }
-            ws.write(r, 4, *sup).unwrap();
+            ws.write(r, 4, "G1").unwrap(); // Group ID: a code, not the supplier
+            ws.write(r, 5, *sup).unwrap();
         }
         wb.save(&path).unwrap();
 
         let s = read_stock(&path).unwrap();
-        assert_eq!(s.items, 3, "ABC-1 has no barcode");
-        assert_eq!(s.barcodes.len(), 4);
+        assert_eq!(s.items, 5, "ABC-1 has no barcode");
+        assert_eq!(s.barcodes.len(), 6);
         assert_eq!(s.barcodes["955699622999"].0, "12-08-015-0", "second barcode of the stock above");
         assert_eq!(s.barcodes["955699611128"].0, "955699611128", "Stock ID that is a barcode");
-        assert_eq!(s.suppliers.len(), 2);
+        // Group Description names the supplier; "NA" is none
+        assert_eq!(s.suppliers.len(), 3);
 
         TEST_STOCK.with(|t| *t.borrow_mut() = Some(Arc::new(s)));
         // the built-in Mighty table now takes "in DynaMod" from the export
@@ -864,9 +880,12 @@ mod tests {
         let other = mighty.products.iter().find(|p| p.barcode == "955699622236").unwrap();
         assert!(!other.in_dynamod(), "not in this export");
         // a supplier with no built-in table: its items in the export
-        let g = for_text("GARDENIA BAKERIES (KL) SDN. BHD.\nINVOICE").expect("supplier from the export");
-        let m = g.lookup("GARDENIA ORIGINAL CLASSIC", Some(3.5)).unwrap();
-        assert_eq!(m.product.barcode, "9556440000123");
+        let q = for_text("QIN LONG (M) SDN. BHD.\nINVOICE").expect("supplier from the export");
+        assert_eq!(q.lookup("TEMBAKAU HITAM 20G", Some(4.0)).unwrap().product.barcode, "955797950021");
+        let so = for_text("Southern Lot Stationery (M) Sdn Bhd\nTax Invoice").expect("written differently");
+        assert_eq!(so.lookup("MAS A4 SCIENCE EXERCISE BK", None).unwrap().product.barcode, "955797250603");
+        assert!(for_text("NA").is_none());
+        assert_eq!(supplier_key("CHAMPION VEGETARIAN FOOD ENTERPRISE").as_deref(), Some("CHAMPIONVEGETARIANFOOD"));
         assert_eq!(for_text("MIGHTY BAKERY SDN BHD").unwrap().name, "Mighty Bakery", "built-in table first");
         TEST_STOCK.with(|t| *t.borrow_mut() = None);
 
