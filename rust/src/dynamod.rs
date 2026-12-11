@@ -605,6 +605,9 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
                 if barcode.is_empty() {
                     barcode = m.product.barcode.clone();
                 }
+                if barcode == m.product.barcode && !m.product.in_dynamod() {
+                    problems.push(format!("{} {} 不在 DynaMod 资料库，先在 DynaMod 建这个货品", m.product.barcode, m.product.desc));
+                }
                 if m.kind == crate::catalog::Kind::Similar && barcode == m.product.barcode {
                     problems.push(format!("条码按相似商品推测（{} {}），请核对", m.product.barcode, m.product.desc));
                 }

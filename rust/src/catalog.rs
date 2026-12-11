@@ -29,6 +29,9 @@ const FILES: &[(&str, &str)] = &[("Mighty Bakery", include_str!("../../assets/ca
 #[derive(Clone, Debug)]
 pub struct Product {
     pub barcode: String,
+    /// DynaMod Stock ID (the barcode itself, an internal code such as
+    /// 12-08-015-0, or empty when the item is not in DynaMod)
+    pub stock_id: String,
     pub desc: String,
     /// name as printed on the supplier's documents
     #[allow(dead_code)]
@@ -39,7 +42,48 @@ pub struct Product {
     alias_unsure: bool,
     norm_alias: String,
     norm_desc: String,
+    /// letters and digits only, weights dropped: survives words run together
+    /// by OCR ("#MWC/R COOKIES") and "55G" missing on the document
+    compact_alias: String,
+    compact_desc: String,
     words: Vec<(String, f64)>,
+}
+
+impl Product {
+    /// In the DynaMod stock list (a bill line for it can be imported).
+    pub fn in_dynamod(&self) -> bool {
+        !self.stock_id.is_empty()
+    }
+}
+
+/// "#MW C/R B/SUGAR" -> "MWCRBSUGAR"; weights (55G, 280GM) dropped.
+fn compact(s: &str) -> String {
+    static WEIGHT: LazyLock<Regex> = LazyLock::new(|| rx(r"\b\d+\s*(GM|GMS|GRAM|G)\b"));
+    WEIGHT.replace_all(&s.to_uppercase(), "").chars().filter(char::is_ascii_alphanumeric).collect()
+}
+
+/// Edit distance (insert / delete / replace one letter).
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// 0..1 likeness of two compact names: 1 - edits / longer length. Short
+/// names need nearly all letters right to count.
+fn letter_similarity(a: &str, b: &str) -> f64 {
+    let n = a.chars().count().max(b.chars().count());
+    if n < 6 || a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    1.0 - edit_distance(a, b) as f64 / n as f64
 }
 
 pub struct Catalog {
@@ -181,7 +225,7 @@ fn similarity(a: &[(String, f64)], b: &[(String, f64)]) -> f64 {
 fn parse(name: &'static str, text: &str) -> Catalog {
     let mut keywords = vec![];
     let mut products = vec![];
-    let mut header_seen = false;
+    let mut header: Vec<String> = vec![];
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix('#') {
             if let Some(list) = rest.trim().strip_prefix("supplier:") {
@@ -189,25 +233,30 @@ fn parse(name: &'static str, text: &str) -> Catalog {
             }
             continue;
         }
-        if !header_seen {
-            header_seen = true; // column names
+        let c: Vec<&str> = line.split('\t').map(str::trim).collect();
+        if header.is_empty() {
+            header = c.iter().map(|h| h.to_lowercase()).collect(); // columns by name
             continue;
         }
-        let c: Vec<&str> = line.split('\t').map(str::trim).collect();
-        let get = |i: usize| c.get(i).copied().unwrap_or("").to_string();
-        let barcode = get(0);
+        let get = |name: &str| {
+            header.iter().position(|h| h.starts_with(name)).and_then(|i| c.get(i)).copied().unwrap_or("").to_string()
+        };
+        let barcode = get("barcode");
         if !(12..=13).contains(&barcode.len()) || !barcode.chars().all(|ch| ch.is_ascii_digit()) {
-            continue; // e.g. an 11-digit code that is wrong in the supplier's own list
+            continue; // e.g. an 11-digit code in the supplier's own list
         }
-        let (desc, alias) = (get(1), get(2));
+        let (desc, alias) = (get("dynamod description"), get("name on"));
         let norm_desc = normalize(&desc);
         products.push(Product {
             alias_unsure: alias.trim_end().ends_with('?'),
             norm_alias: normalize(&alias),
+            compact_alias: compact(&alias),
+            compact_desc: compact(&desc),
             words: weighted(&norm_desc),
             norm_desc,
-            cost: get(4).parse().ok(),
-            note: get(7),
+            stock_id: get("stock id"),
+            cost: get("cost").parse().ok(),
+            note: get("note"),
             barcode,
             desc,
             alias,
@@ -229,14 +278,18 @@ impl Catalog {
     /// `unit_price`: the line's unit price, compared with the catalog cost.
     pub fn lookup(&self, name: &str, unit_price: Option<f64>) -> Option<Match<'_>> {
         let n = normalize(name);
-        if n.is_empty() {
+        let c = compact(name);
+        if n.is_empty() || c.is_empty() {
             return None;
         }
-        if let Some(p) = self.products.iter().find(|p| !p.norm_alias.is_empty() && p.norm_alias == n) {
+        // exact: the printed name or the DynaMod description, word for word or
+        // letter for letter (spaces, symbols and weights ignored)
+        let same_alias = |p: &&Product| !p.compact_alias.is_empty() && (p.norm_alias == n || p.compact_alias == c);
+        if let Some(p) = self.products.iter().find(same_alias) {
             let kind = if p.alias_unsure { Kind::Similar } else { Kind::Exact };
             return Some(Match { product: p, kind, score: 1.0, also: None });
         }
-        if let Some(p) = self.products.iter().find(|p| p.norm_desc == n) {
+        if let Some(p) = self.products.iter().find(|p| p.norm_desc == n || p.compact_desc == c) {
             return Some(Match { product: p, kind: Kind::Exact, score: 1.0, also: None });
         }
         let words = weighted(&n);
@@ -244,11 +297,14 @@ impl Catalog {
             .products
             .iter()
             .map(|p| {
-                let mut s = similarity(&words, &p.words).max(if p.norm_alias.is_empty() {
+                let by_words = similarity(&words, &p.words).max(if p.norm_alias.is_empty() {
                     0.0
                 } else {
                     similarity(&words, &weighted(&p.norm_alias))
                 });
+                // a misread or missing letter ("#WC/RS/BERRY" for "#MW C/R S/BERRY")
+                let by_letters = letter_similarity(&c, &p.compact_alias).max(letter_similarity(&c, &p.compact_desc));
+                let mut s = by_words.max(by_letters);
                 if let (Some(u), Some(c)) = (unit_price, p.cost) {
                     if (u - c).abs() < 0.015 {
                         s += 0.1; // same price as the catalog cost: very likely this one
@@ -272,7 +328,17 @@ pub fn describe(m: &Option<Match>, catalog: &Catalog) -> String {
     match m {
         None => format!("✗ 不在 {} 条码表", catalog.name),
         Some(m) => {
-            let note = if m.product.note.is_empty() { String::new() } else { format!("（{}）", m.product.note) };
+            let p = m.product;
+            let mut extra = vec![];
+            if !p.in_dynamod() {
+                extra.push("DynaMod 资料库里没有这个货品".to_string());
+            } else if p.stock_id != p.barcode {
+                extra.push(format!("Stock ID {}", p.stock_id));
+            }
+            if !p.note.is_empty() && p.in_dynamod() {
+                extra.push(p.note.clone());
+            }
+            let note = if extra.is_empty() { String::new() } else { format!("（{}）", extra.join("；")) };
             match m.kind {
                 Kind::Exact => format!("✓ {}{note}", m.product.desc),
                 Kind::Similar => {
@@ -339,7 +405,11 @@ mod tests {
     #[test]
     fn catalog_loads_and_skips_bad_barcodes() {
         let c = mighty();
-        assert_eq!(c.products.len(), 98, "99 rows in the list, one with an 11-digit code");
+        assert_eq!(c.products.len(), 99, "100 rows in the list, one with an 11-digit code");
+        let p = |bc: &str| c.products.iter().find(|p| p.barcode == bc).unwrap();
+        assert_eq!(p("955699622233").stock_id, "12-08-015-0", "DynaMod internal Stock ID kept");
+        assert!(!p("955699628807").in_dynamod(), "FLOSSY BUN SALTED EGG is not in the DynaMod stock list");
+        assert_eq!(p("955699611128").desc, "MW 1PC C/CAKE PANDAN CNUT", "description from DynaMod");
         assert!(c.products.iter().all(|p| (12..=13).contains(&p.barcode.len())));
         assert!(!c.products.iter().any(|p| p.barcode == "95569966613"), "11-digit code skipped");
         assert!(for_text("GARDENIA BAKERIES (KL) SDN BHD").is_none());
@@ -380,6 +450,28 @@ mod tests {
             assert_eq!(m.product.barcode, want, "{name}");
             let sure = name != "#MW AUS C/BERRY BREAD"; // its receipt name is marked "?" in the list
             assert_eq!(m.kind == Kind::Exact, sure, "{name}");
+        }
+    }
+
+    /// What the AI actually returned for a Mighty receipt (2026-12-11): words
+    /// run together, a letter dropped, the weight missing.
+    #[test]
+    fn ocr_run_together_names() {
+        let c = mighty();
+        let cases = [
+            ("#MW C/RB/SUGAR", "955699622290", Kind::Exact),
+            ("#MWC/R COOKIES", "955699622289", Kind::Exact),
+            ("#MWC/R CHOCO", "955699622233", Kind::Exact),
+            ("#MWC/R S/CORN", "955699622222", Kind::Exact),
+            ("#MW PIZZA BUN", "955699628803", Kind::Exact),
+            ("#MWAUSC/BERRYBREAD", "955699611120", Kind::Similar), // its receipt name is marked "?"
+            ("#WC/RS/BERRY", "955699622266", Kind::Similar),        // "M" lost
+            ("#MW S/CHICKEN FL", "955699628802", Kind::Similar),    // cut off
+        ];
+        for (name, want, kind) in cases {
+            let m = c.lookup(name, None).unwrap_or_else(|| panic!("{name}: no match"));
+            assert_eq!(m.product.barcode, want, "{name} -> {}", m.product.desc);
+            assert_eq!(m.kind, kind, "{name}");
         }
     }
 
@@ -457,7 +549,10 @@ mod tests {
         assert_eq!(bill.lines[0].pcs, Some(2.0));
         assert_eq!(bill.lines[0].unit_price, Some(1.33));
         let flagged: Vec<&str> = bill.lines.iter().filter(|l| !l.problems.is_empty()).map(|l| l.name.as_str()).collect();
-        assert_eq!(flagged, ["#MW AUS C/BERRY BREAD"], "only the uncertain receipt name needs checking");
+        // S/EGG FLOSS BUN: its barcode is not in the DynaMod stock list;
+        // AUS C/BERRY: its receipt name is uncertain
+        assert_eq!(flagged, ["#MW S/EGG FLOSS BUN", "#MW AUS C/BERRY BREAD"]);
+        assert!(bill.lines[12].problems.iter().any(|p| p.contains("不在 DynaMod 资料库")), "{:?}", bill.lines[12].problems);
         assert_eq!(bill.diff, Some(0.0), "lines add up to the sub total");
     }
 
