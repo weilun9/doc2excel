@@ -16,6 +16,18 @@ function Mask($s) {
     $s -replace '(?i)(<(password|pwd|pass)[^>]*>)[^<]*', '$1***'
 }
 
+# A registry value as it may be shown: plain paths / versions / words only.
+# Values under keys that look like connection or login settings, and values
+# that look encoded (SmartSQL keeps its connection in scrambled values), are
+# never printed: only their length.
+function RegShow($keyPath, $name, $value) {
+    $v = "$value"
+    $secretKey = $keyPath -match '(?i)section|connect|login|logon|server|database|credential|auth|user|pass|pwd'
+    $plain = $v -match '^[\w\s.,:\\/()+-]*$'
+    if ($secretKey -or -not $plain -or $name -match '(?i)pass|pwd|key|secret|token') { return "<hidden, $($v.Length) chars>" }
+    return $v.Substring(0, [Math]::Min(200, $v.Length))
+}
+
 Say "=== DynaMod data search, $env:COMPUTERNAME, $(Get-Date -Format 'yyyy-MM-dd HH:mm') ==="
 
 # ---- 1. the DynaMod folder
@@ -49,7 +61,7 @@ foreach ($k in "HKCU:\Software\SmartAcc", "HKLM:\SOFTWARE\SmartAcc", "HKLM:\SOFT
         Say "  registry $k :"
         Get-ChildItem $k -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
             $p = $_; (Get-ItemProperty $p.PSPath -ErrorAction SilentlyContinue).PSObject.Properties |
-                Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { Say ("    {0}\{1} = {2}" -f $p.PSChildName, $_.Name, (Mask "$($_.Name)=$($_.Value)").Split('=', 2)[1]) }
+                Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { Say ("    {0}\{1} = {2}" -f $p.PSChildName, $_.Name, (RegShow $p.Name $_.Name $_.Value)) }
         }
     }
 }
@@ -114,9 +126,10 @@ $(if ($hasRoot) { Get-ChildItem $root -Recurse -File -Include *.config, *.xml, *
 Say "  Registry keys named Smart / DynaMod:"
 foreach ($hive in "HKCU:\Software", "HKLM:\SOFTWARE\WOW6432Node", "HKLM:\SOFTWARE") {
     Get-ChildItem $hive -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '(?i)smart|dynamod' } | ForEach-Object {
-        Get-ChildItem $_.PSPath -Recurse -ErrorAction SilentlyContinue | Select-Object -First 50 | ForEach-Object {
+        # grid column layouts (DBGrid Setting) say nothing about the connection: skipped
+        Get-ChildItem $_.PSPath -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '(?i)grid setting' } | Select-Object -First 50 | ForEach-Object {
             $k = $_; (Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } |
-                Select-Object -First 15 | ForEach-Object { $v = (Mask "$($_.Name)=$($_.Value)"); Say ("    {0} : {1}" -f ($k.Name -replace '^HKEY_[A-Z_]+\\', ''), $v.Substring(0, [Math]::Min(200, $v.Length))) }
+                Select-Object -First 15 | ForEach-Object { Say ("    {0} : {1} = {2}" -f ($k.Name -replace '^HKEY_[A-Z_]+\\', ''), $_.Name, (RegShow $k.Name $_.Name $_.Value)) }
         }
     }
 }
@@ -125,6 +138,40 @@ $(if ($hasRoot) { Get-ChildItem $root -Recurse -File -Filter *.sql -ErrorAction 
     $first = (Get-Content $_.FullName -TotalCount 5 -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 1)
     if ($first) { $first = $first.Trim() } else { $first = "" }
     Say ("    {0,8:N1} MB  {1}  | {2}" -f ($_.Length / 1MB), $_.FullName.Replace("$root\", ""), (Mask $first).Substring(0, [Math]::Min(120, (Mask $first).Length)))
+}
+
+# ---- 3c. watch DynaMod's network for a while (it may connect only per request)
+Say "`n--- 3c. DynaMod network for 60 seconds ---"
+$watch = @{}
+if ($apps) {
+    Write-Host "`n>>> Now use DynaMod for a minute: open Stock Maintenance and search a few items, open a supplier invoice. <<<`n" -ForegroundColor Yellow
+    $ids = @($apps | ForEach-Object { $_.Id })
+    for ($i = 0; $i -lt 30; $i++) {
+        # every state: a short request leaves TIME_WAIT / CLOSE_WAIT entries behind
+        Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notmatch '^(127\.|::1$|0\.0\.0\.0|::$)' } |
+            ForEach-Object { $watch["$($_.RemoteAddress)|$($_.RemotePort)"] = $_.State }
+        Start-Sleep 2
+        if ($i % 5 -eq 0) { Write-Host "  watching... $(60 - 2 * $i) s left, $($watch.Count) address(es) seen" }
+    }
+    foreach ($k in $watch.Keys) {
+        $ip, $port = $k -split '\|'
+        $name = try { [Net.Dns]::GetHostEntry($ip).HostName } catch { "" }
+        Say ("  -> {0}:{1}  {2}  (state {3})" -f $ip, $port, $name, $watch[$k])
+        $remote += [pscustomobject]@{ ip = $ip; port = [int]$port }
+    }
+    if (-not $watch.Count) { Say "  no network connection from DynaMod in 60 s (database on this PC via shared memory, or not used meanwhile)" }
+} else { Say "  skipped: DynaMod is not running" }
+Say "  Host names this PC looked up recently (DNS cache, common Microsoft/Google names left out):"
+try {
+    Get-DnsClientCache -ErrorAction Stop | Where-Object { $_.Type -in 1, 28 -and $_.Entry -notmatch '(?i)microsoft|windows|msft|office|live\.com|bing|azure|msedge|google|gstatic|youtube|apple|icloud|akamai|cloudflare|github|whatsapp|facebook|wpad|localhost' } |
+        Sort-Object Entry -Unique | Select-Object -First 40 | ForEach-Object { Say ("    {0}  ->  {1}" -f $_.Entry, $_.Data) }
+} catch { Say "    (DNS cache not readable)" }
+Say "  Web / service addresses in DynaMod's .config files:"
+if ($hasRoot) {
+    Get-ChildItem "$root\DynaMod" -File -Filter *.config -ErrorAction SilentlyContinue | ForEach-Object {
+        Select-String -Path $_.FullName -Pattern '(?i)https?://|endpoint|address=|baseurl|serviceuri|\burl\b' -ErrorAction SilentlyContinue | Select-Object -First 15 |
+            ForEach-Object { $l = Mask $_.Line.Trim(); Say ("    {0}:{1}: {2}" -f $_.Filename, $_.LineNumber, $l.Substring(0, [Math]::Min(200, $l.Length))) }
+    }
 }
 
 # ---- 4. tables holding barcodes (structure only + 5 sample rows)
