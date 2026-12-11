@@ -87,6 +87,30 @@ if (Test-Path $ik) {
 $sqlPorts = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name -match 'sqlservr' }
 $sqlPorts | ForEach-Object { Say "  sqlservr listening on port $($_.LocalPort)" }
 
+# ---- 3a. network services on this PC (on DynaMod's server: its app server and SQL Server)
+Say "`n--- 3a. Programs listening on the network ---"
+$seenProc = @{}
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Sort-Object LocalPort -Unique | ForEach-Object {
+    $proc = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
+    $path = $proc.Path
+    $interesting = $_.LocalPort -in 8000, 1433, 1434 -or $path -match '(?i)smart|dynamod|sqlservr|ims'
+    if ($interesting) {
+        Say ("  port {0,-6} {1,-28} {2}" -f $_.LocalPort, $proc.Name, $path)
+        if ($path -and -not $seenProc.ContainsKey($path)) { $seenProc[$path] = 1 }
+    }
+}
+Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match '(?i)smart|dynamod|ims' -or $_.Name -match '(?i)smart|dynamod' } |
+    ForEach-Object { Say ("  service {0} ({1}) {2}: {3}" -f $_.Name, $_.DisplayName, $_.State, $_.PathName) }
+# connection settings next to those programs (outside C:\SmartAcc too)
+foreach ($exe in $seenProc.Keys) {
+    $dir = Split-Path $exe -Parent
+    if ($dir -match '(?i)\\Windows\\|Microsoft SQL Server') { continue }
+    Say "  settings next to $exe :"
+    Get-ChildItem $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(config|ini|xml|json|udl|cfg|conf)$' -and $_.Length -lt 2MB } |
+        Select-String -Pattern '(?i)data source|server\s*=|initial catalog|database\s*=|connectionstring|user id|uid\s*=|https?://|\bport\b' -ErrorAction SilentlyContinue |
+        Select-Object -First 25 | ForEach-Object { $l = Mask $_.Line.Trim(); Say ("    {0}:{1}: {2}" -f $_.Filename, $_.LineNumber, $l.Substring(0, [Math]::Min(250, $l.Length))) }
+}
+
 # ---- 3b. where DynaMod connects (the database is often on another PC)
 Say "`n--- 3b. Where DynaMod connects (DynaMod must be open and logged in) ---"
 $remote = @()
