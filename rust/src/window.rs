@@ -55,7 +55,7 @@ fn handle(win: &tao::window::Window, func: &str, args: &[Value]) -> Value {
             dialog(win)
                 .set_directory(&docs)
                 .set_file_name(name)
-                .add_filter("Excel workbook", &["xlsx"])
+                .add_filter("Excel workbook", &["xlsx", "xls"])
                 .save_file()
                 .map_or(Value::Null, |p| json!(p.to_string_lossy()))
         }
@@ -69,7 +69,7 @@ fn handle(win: &tao::window::Window, func: &str, args: &[Value]) -> Value {
         }
         "open_xlsx" => dialog(win)
             .set_directory(&docs)
-            .add_filter("Excel workbook", &["xlsx"])
+            .add_filter("Excel workbook", &["xlsx", "xls"])
             .pick_file()
             .map_or(Value::Null, |p| json!(p.to_string_lossy())),
         "pick_folder" => dialog(win).pick_folder().map_or(Value::Null, |p| json!(p.to_string_lossy())),

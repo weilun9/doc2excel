@@ -197,6 +197,24 @@ def pro_checks(ids):
     st, _, body = req("POST", "/api/destinations/dynamod/send", headers=K, body=json.dumps({"ids": ids, "options": {}}))
     check("generic DynaMod send: path required", st == 400 and json.loads(body)["error"] == "path_required")
 
+    # ---- DynaMod barcode export (Stock Maintenance -> Excel) ----
+    check("stock export: not set", json.loads(req("GET", "/api/dynamod/stock", headers=K)[2]) == {"set": False})
+    from openpyxl import Workbook
+    stock = TMP / "stock.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Stock ID", "Description", "Bar Code", "Main Supplier"])
+    ws.append(["12-08-015-0", "MW 1PC TUNA BUN", 955699622233, "MIGHTY BAKERY SDN BHD"])
+    ws.append(["955699611128", "1PC C/CAKE CHOCOLATE", None, "MIGHTY BAKERY SDN BHD"])
+    wb.save(stock)
+    req("POST", "/api/settings", headers=K, body=json.dumps({"DYNAMOD_STOCK_FILE": str(stock)}))
+    r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
+    check("stock export: read", r.get("ok") and r["items"] == 2 and r["barcodes"] == 2 and r["suppliers"] == 1, str(r))
+    req("POST", "/api/settings", headers=K, body=json.dumps({"DYNAMOD_STOCK_FILE": str(TMP / "gone.xlsx")}))
+    r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
+    check("stock export: missing file reported", r.get("set") and r.get("ok") is False and r.get("error"), str(r))
+    req("POST", "/api/settings", headers=K, body=json.dumps({"DYNAMOD_STOCK_FILE": ""}))
+
 
 try:
     # ---------------- the page and its key ----------------

@@ -599,7 +599,7 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
         // Not in the user's 条码对照 and nothing handwritten: the supplier's
         // built-in catalog. A barcode found only by a similar name is a guess
         // the user must confirm (by correcting or keeping it in the table).
-        if let (Some(cat), true) = (cat, system.is_empty() && r.hand.is_empty()) {
+        if let (Some(cat), true) = (cat.as_deref(), system.is_empty() && r.hand.is_empty()) {
             let unit = r.amount.filter(|_| r.qty != 0.0).map(|a| a / r.qty);
             if let Some(m) = cat.lookup(&r.name, unit) {
                 if barcode.is_empty() {

@@ -200,6 +200,7 @@ fn router(st: S) -> Router {
     let api = api
         .route("/api/dynamod/export", post(pro::dm_export))
         .route("/api/dynamod/from_workbook", post(pro::dm_from_workbook))
+        .route("/api/dynamod/stock", get(pro::dm_stock))
         .route("/api/erp/ping", post(pro::erp_ping))
         .route("/api/doc/{id}/erp", post(pro::erp_send));
     let api = api.route_layer(middleware::from_fn_with_state(st.clone(), local_only));
@@ -489,6 +490,11 @@ mod pro {
             Ok(v) => Json(v).into_response(),
             Err(e) => dm_error(e),
         }
+    }
+
+    /// What was read from the DynaMod stock export (Settings).
+    pub async fn dm_stock() -> Response {
+        Json(tokio::task::spawn_blocking(crate::catalog::stock_status).await.unwrap()).into_response()
     }
 
     pub async fn erp_ping() -> Response {

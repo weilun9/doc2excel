@@ -17,7 +17,9 @@
 //!               never go into a DynaMod import file unchecked.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
 
 use regex::Regex;
 
@@ -50,9 +52,36 @@ pub struct Product {
 }
 
 impl Product {
+    fn new(barcode: String, stock_id: String, desc: String, alias: String, cost: Option<f64>, note: String) -> Product {
+        let norm_desc = normalize(&desc);
+        Product {
+            alias_unsure: alias.trim_end().ends_with('?'),
+            norm_alias: normalize(&alias),
+            compact_alias: compact(&alias),
+            compact_desc: compact(&desc),
+            words: weighted(&norm_desc),
+            norm_desc,
+            stock_id,
+            cost,
+            note,
+            barcode,
+            desc,
+            alias,
+        }
+    }
+
+    /// The DynaMod Stock ID of this barcode: from the user's DynaMod stock
+    /// export when one is set (always current), else the built-in table.
+    pub fn dynamod_id(&self) -> Option<String> {
+        match stock() {
+            Some(s) => s.barcodes.get(&self.barcode).map(|(id, _)| id.clone()),
+            None => Some(self.stock_id.clone()).filter(|id| !id.is_empty()),
+        }
+    }
+
     /// In the DynaMod stock list (a bill line for it can be imported).
     pub fn in_dynamod(&self) -> bool {
-        !self.stock_id.is_empty()
+        self.dynamod_id().is_some()
     }
 }
 
@@ -87,7 +116,7 @@ fn letter_similarity(a: &str, b: &str) -> f64 {
 }
 
 pub struct Catalog {
-    pub name: &'static str,
+    pub name: String,
     keywords: Vec<String>,
     pub products: Vec<Product>,
 }
@@ -222,7 +251,7 @@ fn similarity(a: &[(String, f64)], b: &[(String, f64)]) -> f64 {
     2.0 * common / total
 }
 
-fn parse(name: &'static str, text: &str) -> Catalog {
+fn parse(name: &str, text: &str) -> Catalog {
     let mut keywords = vec![];
     let mut products = vec![];
     let mut header: Vec<String> = vec![];
@@ -246,31 +275,230 @@ fn parse(name: &'static str, text: &str) -> Catalog {
             continue; // e.g. an 11-digit code in the supplier's own list
         }
         let (desc, alias) = (get("dynamod description"), get("name on"));
-        let norm_desc = normalize(&desc);
-        products.push(Product {
-            alias_unsure: alias.trim_end().ends_with('?'),
-            norm_alias: normalize(&alias),
-            compact_alias: compact(&alias),
-            compact_desc: compact(&desc),
-            words: weighted(&norm_desc),
-            norm_desc,
-            stock_id: get("stock id"),
-            cost: get("cost").parse().ok(),
-            note: get("note"),
-            barcode,
-            desc,
-            alias,
-        });
+        products.push(Product::new(barcode, get("stock id"), desc, alias, get("cost").parse().ok(), get("note")));
     }
-    Catalog { name, keywords, products }
+    Catalog { name: name.to_string(), keywords, products }
 }
 
-static CATALOGS: LazyLock<Vec<Catalog>> = LazyLock::new(|| FILES.iter().map(|(n, t)| parse(n, t)).collect());
+static CATALOGS: LazyLock<Vec<Arc<Catalog>>> = LazyLock::new(|| FILES.iter().map(|(n, t)| Arc::new(parse(n, t))).collect());
 
-/// The catalog of the supplier named in a document's text, if there is one.
-pub fn for_text(text: &str) -> Option<&'static Catalog> {
+/// The catalog of the supplier named in a document's text, if there is one:
+/// a built-in catalog first (it knows the names printed on the supplier's
+/// documents), else the supplier's items in the user's DynaMod stock export.
+pub fn for_text(text: &str) -> Option<Arc<Catalog>> {
     let up = dynamod::norm_key(text).replace(' ', "");
-    CATALOGS.iter().find(|c| c.keywords.iter().any(|k| up.contains(k.as_str())))
+    let hit = |c: &&Arc<Catalog>| c.keywords.iter().any(|k| up.contains(k.as_str()));
+    if let Some(c) = CATALOGS.iter().find(hit) {
+        return Some(c.clone());
+    }
+    stock().and_then(|s| s.suppliers.iter().find(hit).cloned())
+}
+
+// ---------------------------------------------------------------------------
+// The user's DynaMod stock export
+//
+// DynaMod keeps its stock in a SQL Server that only its own server PC can
+// reach, so the barcodes come from an Excel export of Stock Maintenance (or
+// the multi-barcode list), whose path is the DYNAMOD_STOCK_FILE setting.
+// Columns are found by their header names; the file is read again whenever
+// it changes, so exporting to the same file again is all an update takes.
+
+pub struct StockList {
+    /// barcode -> (Stock ID, description)
+    pub barcodes: HashMap<String, (String, String)>,
+    /// distinct Stock IDs
+    pub items: usize,
+    /// one catalog per supplier, when the export has a supplier column
+    pub suppliers: Vec<Arc<Catalog>>,
+}
+
+/// A barcode as DynaMod and scanners use it: 8 to 14 digits.
+fn barcode_of(s: &str) -> Option<String> {
+    let s = s.trim();
+    (s.len() >= 8 && s.len() <= 14 && s.chars().all(|c| c.is_ascii_digit())).then(|| s.to_string())
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Col {
+    Barcode,
+    StockId,
+    Desc,
+    Cost,
+    Supplier,
+}
+
+/// What a header cell names (None: a column we do not use).
+fn column_kind(header: &str) -> Option<Col> {
+    let h: String = header.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    let h = h.split_whitespace().collect::<Vec<_>>().join(" ");
+    let has = |w: &str| h.contains(w);
+    if has("barcode") || has("bar code") || h == "upc" || h == "ean" {
+        Some(Col::Barcode)
+    } else if has("supplier") || has("creditor") || has("vendor") {
+        Some(Col::Supplier)
+    } else if ["stock id", "stockid", "stock code", "stock no", "item code", "item no", "code", "stock"].contains(&h.as_str()) {
+        Some(Col::StockId)
+    } else if h.starts_with("desc") || ["stock name", "item name", "product name", "name", "stock description"].contains(&h.as_str()) {
+        Some(Col::Desc)
+    } else if ["cost", "unit cost", "std cost", "standard cost", "last cost", "cost price", "purchase price", "average cost"].contains(&h.as_str()) {
+        Some(Col::Cost)
+    } else {
+        None
+    }
+}
+
+/// Words that identify a supplier in a document: its name without the
+/// company-type words ("MIGHTY BAKERY SDN BHD" -> "MIGHTYBAKERY").
+fn supplier_key(name: &str) -> Option<String> {
+    const LEGAL: &[&str] = &["SDN", "BHD", "S/B", "SB", "(M)", "M", "PLT", "LTD", "LIMITED", "CO", "CO.", "BERHAD", "SENDIRIAN"];
+    let words: Vec<String> = name.to_uppercase().split_whitespace().filter(|w| !LEGAL.contains(w)).map(str::to_string).collect();
+    let key = dynamod::norm_key(&words.join(" ")).replace(' ', "");
+    (key.chars().count() >= 5).then_some(key)
+}
+
+/// Read a DynaMod stock export (.xlsx / .xls): every sheet, header row found
+/// by name in its first 30 rows.
+pub fn read_stock(path: &Path) -> Result<StockList, String> {
+    use calamine::{Data, Reader};
+    let cell = |d: &Data| match d {
+        // Excel keeps a barcode typed into a number cell as a float
+        Data::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{f:.0}"),
+        Data::Int(i) => i.to_string(),
+        Data::Empty => String::new(),
+        other => other.to_string().trim().to_string(),
+    };
+    let mut wb = calamine::open_workbook_auto(path).map_err(|e| format!("cannot open: {e}"))?;
+    let mut barcodes: HashMap<String, (String, String)> = HashMap::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut by_supplier: Vec<(String, Vec<Product>)> = vec![];
+    let mut found_header = false;
+    for sheet in wb.sheet_names() {
+        let Ok(range) = wb.worksheet_range(&sheet) else { continue };
+        let rows: Vec<Vec<String>> = range.rows().map(|r| r.iter().map(cell).collect()).collect();
+        let Some((head_at, cols)) = rows.iter().take(30).enumerate().find_map(|(i, r)| {
+            let cols: Vec<Option<Col>> = r.iter().map(|h| column_kind(h)).collect();
+            let has = |k| cols.contains(&Some(k));
+            (has(Col::Barcode) || (has(Col::StockId) && has(Col::Desc))).then_some((i, cols))
+        }) else {
+            continue;
+        };
+        found_header = true;
+        let first = |k: Col| cols.iter().position(|c| *c == Some(k));
+        let bc_cols: Vec<usize> = cols.iter().enumerate().filter(|(_, c)| **c == Some(Col::Barcode)).map(|(i, _)| i).collect();
+        let (id_col, desc_col, cost_col, sup_col) = (first(Col::StockId), first(Col::Desc), first(Col::Cost), first(Col::Supplier));
+        let at = |r: &Vec<String>, c: Option<usize>| c.and_then(|c| r.get(c)).cloned().unwrap_or_default();
+        // a multi-barcode list repeats a stock's description only on its first row
+        let (mut last_id, mut last_desc) = (String::new(), String::new());
+        for r in rows.iter().skip(head_at + 1) {
+            let mut id = at(r, id_col).trim().to_string();
+            let mut desc = at(r, desc_col).trim().to_string();
+            if id.is_empty() && desc.is_empty() {
+                id = last_id.clone();
+                desc = last_desc.clone();
+            } else if desc.is_empty() && id == last_id {
+                desc = last_desc.clone();
+            }
+            let mut codes: Vec<String> = bc_cols.iter().filter_map(|&c| r.get(c)).filter_map(|v| barcode_of(v)).collect();
+            // DynaMod often uses the barcode itself as the Stock ID
+            if let Some(b) = barcode_of(&id) {
+                codes.push(b);
+            }
+            if id.is_empty() {
+                id = codes.first().cloned().unwrap_or_default();
+            }
+            if id.is_empty() || codes.is_empty() {
+                continue;
+            }
+            ids.insert(id.clone());
+            let cost = at(r, cost_col).replace(',', "").trim().parse().ok();
+            let supplier = at(r, sup_col);
+            for b in codes {
+                barcodes.entry(b.clone()).or_insert_with(|| (id.clone(), desc.clone()));
+                if !supplier.trim().is_empty() && !desc.is_empty() {
+                    let s = supplier.trim().to_string();
+                    let i = match by_supplier.iter().position(|(n, _)| *n == s) {
+                        Some(i) => i,
+                        None => {
+                            by_supplier.push((s, vec![]));
+                            by_supplier.len() - 1
+                        }
+                    };
+                    if !by_supplier[i].1.iter().any(|p| p.barcode == b) {
+                        by_supplier[i].1.push(Product::new(b, id.clone(), desc.clone(), String::new(), cost, String::new()));
+                    }
+                }
+            }
+            last_id = id;
+            last_desc = desc;
+        }
+    }
+    if !found_header {
+        return Err("no Barcode / Stock ID column".into());
+    }
+    if barcodes.is_empty() {
+        return Err("no barcodes in the file".into());
+    }
+    let suppliers = by_supplier
+        .into_iter()
+        .filter_map(|(name, products)| {
+            let key = supplier_key(&name)?;
+            Some(Arc::new(Catalog { name: format!("DynaMod {name}"), keywords: vec![key], products }))
+        })
+        .collect();
+    Ok(StockList { items: ids.len(), barcodes, suppliers })
+}
+
+struct Loaded {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    result: Result<Arc<StockList>, String>,
+}
+
+static STOCK: Mutex<Option<Loaded>> = Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    static TEST_STOCK: std::cell::RefCell<Option<Arc<StockList>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The setting's file, read again when it changed: (path, result).
+fn stock_state() -> Option<(PathBuf, Result<Arc<StockList>, String>)> {
+    let path = crate::config::get("DYNAMOD_STOCK_FILE");
+    if path.trim().is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path.trim());
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut g = STOCK.lock().unwrap();
+    let fresh = g.as_ref().is_some_and(|l| l.path == path && l.modified == modified && modified.is_some());
+    if !fresh {
+        let result = if modified.is_none() { Err("file not found".to_string()) } else { read_stock(&path).map(Arc::new) };
+        *g = Some(Loaded { path: path.clone(), modified, result });
+    }
+    g.as_ref().map(|l| (l.path.clone(), l.result.clone()))
+}
+
+/// The user's DynaMod stock list, when it is set and readable.
+pub fn stock() -> Option<Arc<StockList>> {
+    #[cfg(test)]
+    {
+        return TEST_STOCK.with(|t| t.borrow().clone());
+    }
+    #[allow(unreachable_code)]
+    stock_state().and_then(|(_, r)| r.ok())
+}
+
+/// For Settings: what was read from the DynaMod stock export.
+pub fn stock_status() -> serde_json::Value {
+    use serde_json::json;
+    match stock_state() {
+        None => json!({"set": false}),
+        Some((path, Ok(s))) => json!({
+            "set": true, "ok": true, "path": path.to_string_lossy(),
+            "items": s.items, "barcodes": s.barcodes.len(), "suppliers": s.suppliers.len(),
+        }),
+        Some((path, Err(e))) => json!({"set": true, "ok": false, "path": path.to_string_lossy(), "error": e}),
+    }
 }
 
 impl Catalog {
@@ -330,12 +558,13 @@ pub fn describe(m: &Option<Match>, catalog: &Catalog) -> String {
         Some(m) => {
             let p = m.product;
             let mut extra = vec![];
-            if !p.in_dynamod() {
-                extra.push("DynaMod 资料库里没有这个货品".to_string());
-            } else if p.stock_id != p.barcode {
-                extra.push(format!("Stock ID {}", p.stock_id));
+            let id = p.dynamod_id();
+            match &id {
+                None => extra.push("DynaMod 资料库里没有这个货品".to_string()),
+                Some(id) if *id != p.barcode => extra.push(format!("Stock ID {id}")),
+                _ => {}
             }
-            if !p.note.is_empty() && p.in_dynamod() {
+            if !p.note.is_empty() && id.is_some() {
                 extra.push(p.note.clone());
             }
             let note = if extra.is_empty() { String::new() } else { format!("（{}）", extra.join("；")) };
@@ -357,6 +586,7 @@ pub fn annotate(table: &mut Table, text: &str) {
     let mut all = vec![text.to_string(), table.title.clone()];
     all.extend(table.fields.iter().map(|f| format!("{} {}", f.key, f.value)));
     let Some(cat) = for_text(&all.join("\n")) else { return };
+    let cat = cat.as_ref();
     let cols = dynamod::classify_columns(&table.columns, &table.rows);
     let Some(&name_col) = cols.get("name") else { return };
     static PRICE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^\s*(u\.?\s*p\.?|unit\s*price|price|harga)"));
@@ -399,7 +629,8 @@ mod tests {
     use crate::table::Field;
 
     fn mighty() -> &'static Catalog {
-        for_text("MIGHTY BAKERY SDN. BHD. 199501029769").expect("Mighty catalog")
+        assert!(for_text("MIGHTY BAKERY SDN. BHD. 199501029769").is_some_and(|c| c.name == "Mighty Bakery"));
+        CATALOGS[0].as_ref()
     }
 
     #[test]
@@ -582,4 +813,66 @@ mod tests {
         annotate(&mut g, "GARDENIA BAKERIES");
         assert_eq!(g.columns.len(), 1);
     }
+
+    /// A Stock Maintenance export as DynaMod might write it: a title above
+    /// the header, barcodes in number cells, a second barcode on its own row.
+    #[test]
+    fn dynamod_stock_export() {
+        use rust_xlsxwriter::Workbook;
+        let dir = std::env::temp_dir().join(format!("d2x-stock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("stock.xlsx");
+        let mut wb = Workbook::new();
+        let ws = wb.add_worksheet();
+        ws.write(0, 0, "Stock Listing").unwrap();
+        for (c, h) in ["Stock ID", "Description", "Bar Code", "Unit Cost", "Main Supplier"].iter().enumerate() {
+            ws.write(2, c as u16, *h).unwrap();
+        }
+        let rows: &[(&str, &str, f64, f64, &str)] = &[
+            ("12-08-015-0", "MW 1PC TUNA BUN", 955699622233.0, 1.2, "MIGHTY BAKERY SDN BHD"),
+            ("", "", 955699622999.0, 0.0, ""),
+            ("955699611128", "1PC C/CAKE CHOCOLATE", 0.0, 1.0, "MIGHTY BAKERY SDN BHD"),
+            ("ABC-1", "NO BARCODE ITEM", 0.0, 2.0, "SOMEONE TRADING"),
+            ("G-001", "GARDENIA ORIGINAL CLASSIC 400G", 9556440000123.0, 3.5, "GARDENIA BAKERIES (KL) SDN BHD"),
+        ];
+        for (i, (id, desc, bc, cost, sup)) in rows.iter().enumerate() {
+            let r = 3 + i as u32;
+            ws.write(r, 0, *id).unwrap();
+            ws.write(r, 1, *desc).unwrap();
+            if *bc > 0.0 {
+                ws.write(r, 2, *bc).unwrap();
+            }
+            if *cost > 0.0 {
+                ws.write(r, 3, *cost).unwrap();
+            }
+            ws.write(r, 4, *sup).unwrap();
+        }
+        wb.save(&path).unwrap();
+
+        let s = read_stock(&path).unwrap();
+        assert_eq!(s.items, 3, "ABC-1 has no barcode");
+        assert_eq!(s.barcodes.len(), 4);
+        assert_eq!(s.barcodes["955699622999"].0, "12-08-015-0", "second barcode of the stock above");
+        assert_eq!(s.barcodes["955699611128"].0, "955699611128", "Stock ID that is a barcode");
+        assert_eq!(s.suppliers.len(), 2);
+
+        TEST_STOCK.with(|t| *t.borrow_mut() = Some(Arc::new(s)));
+        // the built-in Mighty table now takes "in DynaMod" from the export
+        let mighty = mighty();
+        let tuna = mighty.products.iter().find(|p| p.barcode == "955699622233").unwrap();
+        assert_eq!(tuna.dynamod_id().as_deref(), Some("12-08-015-0"));
+        let other = mighty.products.iter().find(|p| p.barcode == "955699622236").unwrap();
+        assert!(!other.in_dynamod(), "not in this export");
+        // a supplier with no built-in table: its items in the export
+        let g = for_text("GARDENIA BAKERIES (KL) SDN. BHD.\nINVOICE").expect("supplier from the export");
+        let m = g.lookup("GARDENIA ORIGINAL CLASSIC", Some(3.5)).unwrap();
+        assert_eq!(m.product.barcode, "9556440000123");
+        assert_eq!(for_text("MIGHTY BAKERY SDN BHD").unwrap().name, "Mighty Bakery", "built-in table first");
+        TEST_STOCK.with(|t| *t.borrow_mut() = None);
+
+        std::fs::write(dir.join("bad.xlsx"), b"not a workbook").unwrap();
+        assert!(read_stock(&dir.join("bad.xlsx")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

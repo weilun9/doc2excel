@@ -808,6 +808,22 @@ $("#dmPickWb").onclick = async () => {
   const p = await native()?.open_xlsx();
   if (p) $('#settings [name="DYNAMOD_WORKBOOK"]').value = p;
 };
+$("#dmPickStock").onclick = async () => {
+  const p = await native()?.open_xlsx();
+  if (p) { $('#settings [name="DYNAMOD_STOCK_FILE"]').value = p; $("#dmStockInfo").textContent = t("dmStockUnsaved"); }
+};
+// What Doc2Excel read from the DynaMod barcode export (the saved setting).
+async function showStockInfo() {
+  const el = $("#dmStockInfo");
+  if (!el) return;
+  try {
+    const s = await api("/api/dynamod/stock");
+    el.className = "hint" + (s.set && !s.ok ? " warn" : "");
+    el.textContent = !s.set ? t("dmStockNone")
+      : s.ok ? t("dmStockOk", { n: s.items, b: s.barcodes }) + (s.suppliers ? t("dmStockSup", { s: s.suppliers }) : "")
+      : t("dmStockErr", { e: s.error });
+  } catch { el.textContent = ""; }
+}
 $("#dmPickOut").onclick = async () => {
   const p = await native()?.pick_folder();
   if (p) $('#settings [name="DYNAMOD_OUT_DIR"]').value = p;
@@ -1475,6 +1491,7 @@ async function openSettings(sec = "ai") {
   $("#checkResult").textContent = "";
   $("#erpTestResult").textContent = "";
   sectionStates(s);
+  showStockInfo();
   showSection(sec);
   dlg.classList.remove("hidden");
 }
