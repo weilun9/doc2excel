@@ -198,11 +198,49 @@ if ($hasRoot) {
     }
 }
 
+# ---- 3d. DynaMod's server, seen from here: SQL Server reachable? what is its app port?
+$serverIps = @($remote | ForEach-Object { $_.ip } | Sort-Object -Unique)
+if ($serverIps) { Say "`n--- 3d. DynaMod's server, probed from this PC (connect and look only) ---" }
+foreach ($ip in $serverIps) {
+    foreach ($port in 1433, 1434, 8000) {
+        $c = New-Object Net.Sockets.TcpClient
+        $ok = try { $c.ConnectAsync($ip, $port).Wait(2000) -and $c.Connected } catch { $false }
+        $c.Close()
+        Say ("  {0} TCP {1,-5} {2}" -f $ip, $port, $(if ($ok) { "open" } else { "closed / filtered" }))
+    }
+    # SQL Server Browser (UDP 1434): which instances, on which TCP ports
+    try {
+        $u = New-Object Net.Sockets.UdpClient
+        $u.Client.ReceiveTimeout = 2000
+        $u.Connect($ip, 1434)
+        [void]$u.Send([byte[]](0x02), 1)
+        $ep = New-Object Net.IPEndPoint([Net.IPAddress]::Any, 0)
+        $resp = [Text.Encoding]::ASCII.GetString($u.Receive([ref]$ep), 3)
+        $u.Close()
+        foreach ($inst in ($resp -split ';;' | Where-Object { $_ -match 'InstanceName' })) {
+            $f = @{}; $parts = $inst.Trim(';') -split ';'
+            for ($j = 0; $j -lt $parts.Count - 1; $j += 2) { $f[$parts[$j]] = $parts[$j + 1] }
+            Say ("  SQL Server instance {0}\{1}  version {2}  tcp port {3}" -f $f.ServerName, $f.InstanceName, $f.Version, $f.tcp)
+            if ($f.tcp) { $remote += [pscustomobject]@{ ip = $ip; port = [int]$f.tcp; sql = $true } }
+        }
+    } catch { Say "  SQL Server Browser (UDP 1434): no answer" }
+    # what the app server on 8000 says to a plain web request
+    try {
+        $r = Invoke-WebRequest "http://${ip}:8000/" -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop
+        Say ("  http://{0}:8000/ -> {1}, Server: {2}, {3}" -f $ip, $r.StatusCode, $r.Headers["Server"], ($r.Content -replace '\s+', ' ').Substring(0, [Math]::Min(150, $r.Content.Length)))
+    } catch {
+        $resp = $_.Exception.Response
+        if ($resp) { Say ("  http://{0}:8000/ -> {1} {2}, Server: {3}" -f $ip, [int]$resp.StatusCode, $resp.StatusDescription, $resp.Headers["Server"]) }
+        else { Say "  http://${ip}:8000/ -> not a web server ($($_.Exception.Message))" }
+    }
+}
+
 # ---- 4. tables holding barcodes (structure only + 5 sample rows)
 Say "`n--- 4. Tables with barcode / stock columns (Windows login, read-only) ---"
 Add-Type -AssemblyName System.Data
 $servers = @($instances | ForEach-Object { if ($_ -eq "MSSQLSERVER") { "localhost" } else { "localhost\$_" } })
-$servers += @($remote | ForEach-Object { "$($_.ip),$($_.port)" })  # the server DynaMod talks to
+# the SQL Servers found on DynaMod's server (not its app port 8000, which is no SQL Server)
+$servers += @($remote | Where-Object { $_.sql -or $_.port -eq 1433 } | ForEach-Object { "$($_.ip),$($_.port)" } | Sort-Object -Unique)
 if (-not $servers) { $servers = @("localhost\SQLEXPRESS", "localhost") }
 foreach ($srv in $servers) {
     $cs = "Server=$srv;Integrated Security=true;Connect Timeout=5;Application Name=Doc2Excel-find-data"
