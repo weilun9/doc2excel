@@ -5,6 +5,8 @@
 //! runs headless; `--server-only` serves the page without a window (development).
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+#[cfg(feature = "pro")]
+mod catalog;
 mod cli;
 mod config;
 #[cfg(feature = "pro")]

@@ -440,7 +440,11 @@ impl Store {
                 .map(|v| v.iter().map(normalize).collect::<Vec<_>>())
                 .filter(|v| !v.is_empty()),
         };
-        let (table, mode, warn) = structure::run(&r);
+        #[allow(unused_mut)]
+        let (mut table, mode, warn) = structure::run(&r);
+        // suppliers with a built-in barcode catalog: Barcode + Match columns
+        #[cfg(feature = "pro")]
+        crate::catalog::annotate(&mut table, &r.text);
         let tv = table.to_value();
         self.set(id, vec![
             ("table", tv.clone()),

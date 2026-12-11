@@ -329,7 +329,7 @@ static FIELD_RULES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ]
 });
 
-fn classify_columns(columns: &[String], rows: &[Vec<String>]) -> HashMap<&'static str, usize> {
+pub(crate) fn classify_columns(columns: &[String], rows: &[Vec<String>]) -> HashMap<&'static str, usize> {
     static NETT_TOTAL: LazyLock<Regex> = LazyLock::new(|| rx(r"nett?\b|total|amount"));
     static UNIT_PRICE: LazyLock<Regex> = LazyLock::new(|| rx(r"unit|price"));
     let mut found: HashMap<&'static str, usize> = HashMap::new();
@@ -556,6 +556,8 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
         lines.push(r);
     }
 
+    // built-in barcode catalog of the supplier (catalog.rs), after the user's 条码对照
+    let cat = crate::catalog::for_text(&text);
     let mut out_lines = vec![];
     for (n, mut r) in lines.into_iter().enumerate() {
         let hit = if sid.is_empty() { None } else { lk.find(&sid, &r.code, &r.name, &r.printed) };
@@ -576,7 +578,7 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
             ppu = None;
         }
         let printed = r.printed.clone();
-        let barcode = if !system.is_empty() {
+        let mut barcode = if !system.is_empty() {
             system.clone()
         } else if !r.hand.is_empty() {
             r.hand.clone()
@@ -594,6 +596,20 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
             _ => None,
         };
         let mut problems = vec![];
+        // Not in the user's 条码对照 and nothing handwritten: the supplier's
+        // built-in catalog. A barcode found only by a similar name is a guess
+        // the user must confirm (by correcting or keeping it in the table).
+        if let (Some(cat), true) = (cat, system.is_empty() && r.hand.is_empty()) {
+            let unit = r.amount.filter(|_| r.qty != 0.0).map(|a| a / r.qty);
+            if let Some(m) = cat.lookup(&r.name, unit) {
+                if barcode.is_empty() {
+                    barcode = m.product.barcode.clone();
+                }
+                if m.kind == crate::catalog::Kind::Similar && barcode == m.product.barcode {
+                    problems.push(format!("条码按相似商品推测（{} {}），请核对", m.product.barcode, m.product.desc));
+                }
+            }
+        }
         if barcode.is_empty() {
             problems.push("缺条码".to_string());
         }
