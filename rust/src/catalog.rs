@@ -591,16 +591,156 @@ pub fn describe(m: &Option<Match>, catalog: &Catalog) -> String {
     }
 }
 
+// ---------------------------------------------------------------------------
+// A barcode written (or printed) at the end of the product name
+//
+// Staff write the barcode beside each line of a receipt; OCR then glues it to
+// the name ("YING TAO ROU 2KG9557591/0139") and misreads handwritten digits
+// (5 as S, 0 as O, 1 as I or /). Taken only when it checks out: a barcode in
+// the user's DynaMod export (or one digit off a single one of them, flagged),
+// or - with no export set - a valid EAN-13 check digit (flagged).
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Written {
+    /// in the DynaMod export as written
+    InDynamod,
+    /// one digit differs from exactly one DynaMod barcode: that one, to check
+    OneDigitOff,
+    /// no DynaMod export to check against; the EAN-13 check digit is right
+    CheckDigitOnly,
+}
+
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub barcode: String,
+    pub kind: Written,
+    /// the product name without the barcode
+    pub name: String,
+    /// DynaMod Stock ID and description (when checked against the export)
+    pub stock: Option<(String, String)>,
+}
+
+/// EAN-13 / UPC check digit is right.
+fn check_digit_ok(code: &str) -> bool {
+    let d: Vec<u32> = code.chars().filter_map(|c| c.to_digit(10)).collect();
+    if d.len() != code.len() || !(d.len() == 8 || d.len() == 12 || d.len() == 13) {
+        return false;
+    }
+    let (body, check) = d.split_at(d.len() - 1);
+    let sum: u32 = body.iter().rev().enumerate().map(|(i, v)| if i % 2 == 0 { v * 3 } else { *v }).sum();
+    (10 - sum % 10) % 10 == check[0]
+}
+
+/// The characters OCR makes of handwritten digits.
+fn as_digit(c: char) -> Option<char> {
+    match c {
+        '0'..='9' => Some(c),
+        'S' | 's' => Some('5'),
+        'O' | 'o' | 'D' | 'Q' => Some('0'),
+        'I' | 'l' | '|' | '/' | '!' | 'i' => Some('1'),
+        'B' => Some('8'),
+        'Z' | 'z' => Some('2'),
+        'q' | 'g' => Some('9'),
+        _ => None,
+    }
+}
+
+/// A barcode at the end of a product name, if one checks out (see above).
+pub fn barcode_in_name(name: &str) -> Option<Found> {
+    let chars: Vec<char> = name.trim_end().chars().collect();
+    // the tail made of digit-like characters (spaces and "-" allowed inside)
+    let mut start = chars.len();
+    while start > 0 && (as_digit(chars[start - 1]).is_some() || chars[start - 1] == ' ' || chars[start - 1] == '-') {
+        start -= 1;
+    }
+    // the tail must start with a real digit (not the "l" of "ML")
+    while start < chars.len() && !chars[start].is_ascii_digit() {
+        start += 1;
+    }
+    let tail: String = chars[start..].iter().collect();
+    let digits: String = tail.chars().filter_map(as_digit).collect();
+    let real = tail.chars().filter(char::is_ascii_digit).count();
+    if digits.len() < 12 || real * 3 < digits.len() * 2 {
+        return None; // too short, or mostly letters read as digits
+    }
+    // a weight or count glued in front ("2KG9557...", "ISI 600G 9...") is cut
+    // off by the letters; digits of the name may still lead: try the last 13 and 12
+    let mut cands = vec![];
+    for n in [13usize, 12] {
+        if digits.len() >= n {
+            cands.push(digits[digits.len() - n..].to_string());
+        }
+    }
+    let clean = |used: usize| -> String {
+        // drop the tail characters that made up the barcode (from the right)
+        let mut left = used;
+        let mut end = chars.len();
+        while end > start && left > 0 {
+            end -= 1;
+            if as_digit(chars[end]).is_some() {
+                left -= 1;
+            }
+        }
+        chars[..end].iter().collect::<String>().trim_end_matches([' ', '-', '/']).trim_end().to_string()
+    };
+    let stock = stock();
+    if let Some(s) = &stock {
+        for c in &cands {
+            for key in [c.clone(), c.chars().take(12).collect()] {
+                if let Some(hit) = s.barcodes.get(&key) {
+                    return Some(Found { barcode: key, kind: Written::InDynamod, name: clean(c.len()), stock: Some(hit.clone()) });
+                }
+            }
+        }
+        // one handwritten digit misread: the single DynaMod barcode one digit away
+        for c in &cands {
+            let near: Vec<(&String, &(String, String))> = s
+                .barcodes
+                .iter()
+                .filter(|(b, _)| b.len() == c.len() && b.chars().zip(c.chars()).filter(|(x, y)| x != y).count() == 1)
+                .collect();
+            if near.len() == 1 {
+                let (b, hit) = near[0];
+                return Some(Found { barcode: b.clone(), kind: Written::OneDigitOff, name: clean(c.len()), stock: Some(hit.clone()) });
+            }
+        }
+        return None;
+    }
+    cands.iter().find(|c| c.len() == 13 && check_digit_ok(c)).map(|c| Found {
+        barcode: c.clone(),
+        kind: Written::CheckDigitOnly,
+        name: clean(13),
+        stock: None,
+    })
+}
+
+/// The "Match" text for a barcode taken from the document.
+pub fn describe_found(f: &Found) -> String {
+    match (&f.kind, &f.stock) {
+        (Written::InDynamod, Some((id, desc))) => {
+            let id = if *id == f.barcode { String::new() } else { format!("，Stock ID {id}") };
+            format!("✓ 单上写的条码：{desc}{id}")
+        }
+        (Written::OneDigitOff, Some((_, desc))) => format!("? 单上写的条码有一位对不上，按 DynaMod 最接近的 {} {desc}，请核对", f.barcode),
+        _ => "? 单上写的条码（没设 DynaMod 条码导出，未核对）".to_string(),
+    }
+}
+
 /// After a document becomes a table: for a supplier with a catalog, fill a
 /// "Barcode" column (empty cells only) and add a "Match" column saying how
 /// each barcode was found.
 pub fn annotate(table: &mut Table, text: &str) {
     let mut all = vec![text.to_string(), table.title.clone()];
     all.extend(table.fields.iter().map(|f| format!("{} {}", f.key, f.value)));
-    let Some(cat) = for_text(&all.join("\n")) else { return };
-    let cat = cat.as_ref();
+    let cat = for_text(&all.join("\n"));
     let cols = dynamod::classify_columns(&table.columns, &table.rows);
     let Some(&name_col) = cols.get("name") else { return };
+    // barcodes written beside the lines, glued to the names by OCR
+    let written: Vec<Option<Found>> =
+        table.rows.iter().map(|r| r.get(name_col).and_then(|n| barcode_in_name(n))).collect();
+    if cat.is_none() && written.iter().all(Option::is_none) {
+        return;
+    }
     static PRICE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^\s*(u\.?\s*p\.?|unit\s*price|price|harga)"));
     let price_col = table.columns.iter().position(|c| PRICE.is_match(c));
     let width = table.columns.len();
@@ -618,12 +758,21 @@ pub fn annotate(table: &mut Table, text: &str) {
             table.columns.len() - 1
         }
     };
-    for row in table.rows.iter_mut() {
+    for (row, found) in table.rows.iter_mut().zip(written) {
         row.resize(table.columns.len().max(width), String::new());
-        let name = row[name_col].trim().to_string();
-        if name.is_empty() {
+        if row[name_col].trim().is_empty() {
             continue;
         }
+        if let Some(f) = found {
+            if row[bc_col].trim().is_empty() {
+                row[bc_col] = f.barcode.clone();
+                row[name_col] = f.name.clone();
+            }
+            row[match_col] = describe_found(&f);
+            continue;
+        }
+        let Some(cat) = cat.as_deref() else { continue };
+        let name = row[name_col].trim().to_string();
         let price = price_col.and_then(|j| dynamod::to_num(&row[j]));
         let m = cat.lookup(&name, price);
         if row[bc_col].trim().is_empty() {
@@ -892,6 +1041,67 @@ mod tests {
         std::fs::write(dir.join("bad.xlsx"), b"not a workbook").unwrap();
         assert!(read_stock(&dir.join("bad.xlsx")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    fn stock_of(codes: &[(&str, &str, &str)]) -> Arc<StockList> {
+        let barcodes = codes.iter().map(|(b, id, d)| (b.to_string(), (id.to_string(), d.to_string()))).collect();
+        Arc::new(StockList { barcodes, items: codes.len(), suppliers: vec![] })
+    }
+
+    /// The CAHAYA GUNUNG receipt: barcodes written beside each line, read by
+    /// local OCR and glued to the names.
+    #[test]
+    fn barcode_written_beside_the_line() {
+        assert!(check_digit_ok("4006381333931") && !check_digit_ok("4006381333932"));
+        // no DynaMod export: only a valid EAN-13 check digit, flagged
+        let f = barcode_in_name("SOMETHING 4006381333931").unwrap();
+        assert_eq!((f.barcode.as_str(), &f.kind, f.name.as_str()), ("4006381333931", &Written::CheckDigitOnly, "SOMETHING"));
+        assert!(barcode_in_name("SOMETHING 4006381333932").is_none());
+
+        TEST_STOCK.with(|t| {
+            *t.borrow_mut() = Some(stock_of(&[
+                ("955506800551", "955506800551", "KACANG SHANTONG 1KG"),
+                ("955759110139", "955759110139", "YING TAO ROU 2KG"),
+                ("955600118353", "15-01-003-0", "MILO UHT 200ML X 24"),
+                ("955505020881", "955505020881", "TCSB POPO MURUKU PEDAS 800G"),
+                ("955505020880", "955505020880", "TCSB POPO MURUKU IKAN 800G"),
+            ]))
+        });
+        // 13 digits written, DynaMod keeps the first 12; S read for 5
+        let f = barcode_in_name("KACANG SHANTONG 1KG (KUPU2)9SS5 068005516").unwrap();
+        assert_eq!((f.barcode.as_str(), &f.kind), ("955506800551", &Written::InDynamod));
+        assert_eq!(f.name, "KACANG SHANTONG 1KG (KUPU2)");
+        // "1" read as "/", the weight's letters stop the barcode
+        let f = barcode_in_name("YING TA0 R0U 2KG9 557591/ 0139").unwrap();
+        assert_eq!((f.barcode.as_str(), f.name.as_str()), ("955759110139", "YING TA0 R0U 2KG"));
+        let f = barcode_in_name("MILo 200mL x 24UHT 955600 118353").unwrap();
+        assert_eq!(f.stock.as_ref().unwrap().0, "15-01-003-0");
+        assert!(describe_found(&f).contains("Stock ID 15-01-003-0"));
+        // one digit misread: the single DynaMod barcode one digit away, flagged
+        let f = barcode_in_name("TCSB POPO MURUKU PEDAS 800G955503020881").unwrap();
+        assert_eq!((f.barcode.as_str(), &f.kind), ("955505020881", &Written::OneDigitOff));
+        // not barcodes
+        for n in ["TROPICANA TWISTER355MLX24BTL", "1 I s N NI H I I", "MAGGI 12 X 79G", "DESA MIN WATER 500ML/1.5LT", "UNKNOWN 123456789012"] {
+            assert!(barcode_in_name(n).is_none(), "{n}");
+        }
+
+        // in a table of a supplier with no catalog
+        let mut t = Table {
+            title: "Invoice - CAHAYA GUNUNG TRADING".into(),
+            columns: vec!["Description".into(), "Qty".into(), "UOM".into(), "Unit Price".into(), "Amount".into()],
+            rows: vec![
+                vec!["YING TA0 R0U 2KG9 557591/ 0139".into(), "1".into(), "UNIT".into(), "39.00".into(), "39.00".into()],
+                vec!["TROPICANA TWISTER355MLX24BTL".into(), "1".into(), "UNIT".into(), "53.00".into(), "53.00".into()],
+            ],
+            ..Default::default()
+        };
+        annotate(&mut t, "");
+        assert_eq!(t.columns[5..], ["Barcode".to_string(), "Match".to_string()]);
+        assert_eq!((t.rows[0][0].as_str(), t.rows[0][5].as_str()), ("YING TA0 R0U 2KG", "955759110139"));
+        assert!(t.rows[0][6].starts_with('✓'), "{}", t.rows[0][6]);
+        assert_eq!((t.rows[1][5].as_str(), t.rows[1][6].as_str()), ("", ""));
+        TEST_STOCK.with(|t| *t.borrow_mut() = None);
     }
 
 }

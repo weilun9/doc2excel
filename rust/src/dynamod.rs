@@ -599,7 +599,15 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
         // Not in the user's 条码对照 and nothing handwritten: the supplier's
         // built-in catalog. A barcode found only by a similar name is a guess
         // the user must confirm (by correcting or keeping it in the table).
-        if let (Some(cat), true) = (cat.as_deref(), system.is_empty() && r.hand.is_empty()) {
+        // a barcode written beside the line, glued to the name by OCR
+        let written = if barcode.is_empty() { crate::catalog::barcode_in_name(&r.name) } else { None };
+        if let Some(f) = &written {
+            barcode = f.barcode.clone();
+            if f.kind != crate::catalog::Written::InDynamod {
+                problems.push(format!("条码 {} 是从单上写的字读出来的，请核对", f.barcode));
+            }
+        }
+        if let (Some(cat), true) = (cat.as_deref(), written.is_none() && system.is_empty() && r.hand.is_empty()) {
             let unit = r.amount.filter(|_| r.qty != 0.0).map(|a| a / r.qty);
             if let Some(m) = cat.lookup(&r.name, unit) {
                 if barcode.is_empty() {
