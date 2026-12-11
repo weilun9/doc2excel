@@ -75,10 +75,63 @@ if (Test-Path $ik) {
 $sqlPorts = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name -match 'sqlservr' }
 $sqlPorts | ForEach-Object { Say "  sqlservr listening on port $($_.LocalPort)" }
 
+# ---- 3b. where DynaMod connects (the database is often on another PC)
+Say "`n--- 3b. Where DynaMod connects (DynaMod must be open and logged in) ---"
+$remote = @()
+$apps = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -like "$root\*" -or $_.Name -match '(?i)dynamod|smartacc|smart.?ims'
+}
+if (-not $apps) { Say "  DynaMod is not running: open it, log in, then run this again for this part" }
+foreach ($p in $apps) {
+    Say "  process $($p.Name) (pid $($p.Id)) $($p.Path)"
+    Get-NetTCPConnection -OwningProcess $p.Id -State Established -ErrorAction SilentlyContinue |
+        Where-Object { $_.RemoteAddress -notmatch '^(127\.|::1|0\.0\.0\.0)' } | Sort-Object RemoteAddress, RemotePort -Unique |
+        ForEach-Object {
+            $name = try { [Net.Dns]::GetHostEntry($_.RemoteAddress).HostName } catch { "" }
+            Say ("    -> {0}:{1}  {2}" -f $_.RemoteAddress, $_.RemotePort, $name)
+            $remote += [pscustomobject]@{ ip = $_.RemoteAddress; port = $_.RemotePort }
+        }
+}
+Say "  ODBC data sources:"
+try { Get-OdbcDsn -ErrorAction Stop | ForEach-Object { Say ("    {0} ({1}, {2}) {3}" -f $_.Name, $_.DsnType, $_.DriverName, (Mask (($_.Attribute.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '; '))) } }
+catch { Say "    (none or not readable)" }
+Say "  Settings folders of SmartAcc / DynaMod in the user profile:"
+foreach ($base in $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData) {
+    Get-ChildItem $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)smart|dynamod' } | ForEach-Object {
+        Say "    $($_.FullName)"
+        Get-ChildItem $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 2MB } | Select-Object -First 200 |
+            Select-String -Pattern '(?i)server|host|database|catalog|data ?source|\bip\b|port' -ErrorAction SilentlyContinue | Select-Object -First 20 |
+            ForEach-Object { $l = Mask $_.Line.Trim(); Say ("      {0}:{1}: {2}" -f $_.Path, $_.LineNumber, $l.Substring(0, [Math]::Min(200, $l.Length))) }
+    }
+}
+# (Every search under $root checks it exists first: in Windows PowerShell,
+# Get-ChildItem -Recurse on a missing folder searches the WHOLE drive for its name.)
+$hasRoot = Test-Path $root
+Say "  Looser search in $root\*.config / *.xml (server, host, database, port):"
+$(if ($hasRoot) { Get-ChildItem $root -Recurse -File -Include *.config, *.xml, *.ini -ErrorAction SilentlyContinue }) | Where-Object { $_.Length -lt 2MB } |
+    Select-String -Pattern '(?i)(server|host|database|catalog|datasource|\bport\b)\s*[=:>"]' -ErrorAction SilentlyContinue | Select-Object -First 30 |
+    ForEach-Object { $l = Mask $_.Line.Trim(); Say ("    {0}:{1}: {2}" -f $_.Path, $_.LineNumber, $l.Substring(0, [Math]::Min(200, $l.Length))) }
+Say "  Registry keys named Smart / DynaMod:"
+foreach ($hive in "HKCU:\Software", "HKLM:\SOFTWARE\WOW6432Node", "HKLM:\SOFTWARE") {
+    Get-ChildItem $hive -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '(?i)smart|dynamod' } | ForEach-Object {
+        Get-ChildItem $_.PSPath -Recurse -ErrorAction SilentlyContinue | Select-Object -First 50 | ForEach-Object {
+            $k = $_; (Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } |
+                Select-Object -First 15 | ForEach-Object { $v = (Mask "$($_.Name)=$($_.Value)"); Say ("    {0} : {1}" -f ($k.Name -replace '^HKEY_[A-Z_]+\\', ''), $v.Substring(0, [Math]::Min(200, $v.Length))) }
+        }
+    }
+}
+Say "  Largest .sql files (first line only):"
+$(if ($hasRoot) { Get-ChildItem $root -Recurse -File -Filter *.sql -ErrorAction SilentlyContinue }) | Sort-Object Length -Descending | Select-Object -First 8 | ForEach-Object {
+    $first = (Get-Content $_.FullName -TotalCount 5 -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 1)
+    if ($first) { $first = $first.Trim() } else { $first = "" }
+    Say ("    {0,8:N1} MB  {1}  | {2}" -f ($_.Length / 1MB), $_.FullName.Replace("$root\", ""), (Mask $first).Substring(0, [Math]::Min(120, (Mask $first).Length)))
+}
+
 # ---- 4. tables holding barcodes (structure only + 5 sample rows)
 Say "`n--- 4. Tables with barcode / stock columns (Windows login, read-only) ---"
 Add-Type -AssemblyName System.Data
 $servers = @($instances | ForEach-Object { if ($_ -eq "MSSQLSERVER") { "localhost" } else { "localhost\$_" } })
+$servers += @($remote | ForEach-Object { "$($_.ip),$($_.port)" })  # the server DynaMod talks to
 if (-not $servers) { $servers = @("localhost\SQLEXPRESS", "localhost") }
 foreach ($srv in $servers) {
     $cs = "Server=$srv;Integrated Security=true;Connect Timeout=5;Application Name=Doc2Excel-find-data"
