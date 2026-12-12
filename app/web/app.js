@@ -1043,6 +1043,44 @@ async function openReview(id, keepPage) {
   }
 }
 
+// ---- the page image ----
+// Fetched (not just img.src = url) so a new document never shows the previous
+// one's photo while its own loads, and a late answer is dropped: every load is
+// tagged with doc id | page | img_ver-rotate, and only the current tag may land.
+const IMG = { key: "", src: "", ctl: null, blob: "" };
+function showImgState(state) {   // "" | "loading" | "error"
+  const box = $("#imgState");
+  box.classList.toggle("hidden", !state);
+  box.classList.toggle("err", state === "error");
+  $("#imgStateText").textContent = state === "loading" ? t("imgLoading") : state === "error" ? t("imgFailed") : "";
+  $("#imgRetry").classList.toggle("hidden", state !== "error");
+  $("#imgWrap").setAttribute("aria-busy", String(state === "loading"));
+}
+async function loadPageImage(key, src, bust = false) {
+  IMG.ctl?.abort();
+  const ctl = (IMG.ctl = new AbortController());
+  IMG.key = key;
+  IMG.src = src;
+  const img = $("#rvImg");
+  img.classList.add("pending");
+  delete img.dataset.key;
+  img.removeAttribute("src");
+  if (IMG.blob) { URL.revokeObjectURL(IMG.blob); IMG.blob = ""; }
+  showImgState("loading");
+  try {
+    const res = await fetch(bust ? `${src}&r=${Date.now()}` : src, { signal: ctl.signal, cache: "no-store" });
+    if (!res.ok) throw new Error(String(res.status));
+    const blob = await res.blob();
+    if (IMG.key !== key || ctl.signal.aborted) return;   // the pane moved on
+    IMG.blob = URL.createObjectURL(blob);
+    img.dataset.key = key;
+    img.src = IMG.blob;
+  } catch {
+    if (IMG.key === key && !ctl.signal.aborted) showImgState("error");
+  }
+}
+$("#imgRetry").onclick = () => loadPageImage(IMG.key, IMG.src, true);
+
 function renderReview() {
   const d = RV.doc;
   if (!d) return;
@@ -1060,8 +1098,9 @@ function renderReview() {
   const n = d.pages || 1;
   $("#rvPages").innerHTML = n > 1 ? Array.from({ length: n }, (_, i) => `<button class="${i === RV.page ? "active" : ""}" data-p="${i}">${i + 1}</button>`).join("") : "";
   // v= changes when the page image changes (rotation / re-read), so the browser reloads it
-  const src = keyed(`/api/doc/${d.id}/page/${RV.page}.jpg?v=${d.img_ver || 0}-${d.rotate || 0}`);
-  if ($("#rvImg").getAttribute("src") !== src) { $("#rvImg").classList.add("loading"); $("#rvImg").src = src; }
+  const ver = `${d.img_ver || 0}-${d.rotate || 0}`;
+  const key = `${d.id}|${RV.page}|${ver}`;
+  if (IMG.key !== key) loadPageImage(key, keyed(`/api/doc/${d.id}/page/${RV.page}.jpg?v=${ver}`));
   applyZoom();
   const ta = $("#ocrText");
   ta.readOnly = !RV.editing || busy;
@@ -1511,8 +1550,13 @@ $("#zoomFit").onclick = () => {
   wrap.addEventListener("pointerup", end);
   wrap.addEventListener("pointercancel", end);
   new ResizeObserver(() => applyZoom()).observe(wrap);
-  img.addEventListener("load", () => { img.classList.remove("loading"); applyZoom(); });
-  img.addEventListener("error", () => img.classList.remove("loading"));
+  img.addEventListener("load", () => {
+    if (img.dataset.key !== IMG.key) return;
+    img.classList.remove("pending");
+    showImgState("");
+    applyZoom();
+  });
+  img.addEventListener("error", () => { if (img.dataset.key && img.dataset.key === IMG.key) showImgState("error"); });
 })();
 
 // ---- copy / save: OCR text tab -> plain text; table tab -> spreadsheet text ----

@@ -474,11 +474,18 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; cursor: pointer; bo
   box-shadow: var(--shadow-2); border-radius: 10px;
   transition: opacity 150ms var(--ease-out), transform 200ms var(--ease-spring); -webkit-user-drag: none;
 }
-.img-wrap img.loading {
-  opacity: .5;
+/* while a page image loads (or failed) the old one is gone: a skeleton page + spinner + text */
+.img-wrap img.pending { visibility: hidden; }
+.img-state {
+  position: absolute; inset: 20px 20px 86px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; border-radius: 10px; color: var(--muted); font-size: 12.5px; font-weight: 600; pointer-events: none;
   background: linear-gradient(90deg, #f0f2f5 25%, #e4e7ec 50%, #f0f2f5 75%);
   background-size: 200% 100%; animation: shimmer 1.2s infinite linear;
 }
+.img-state.hidden { display: none; }
+.img-state.err { animation: none; background: #f0f2f5; color: var(--err-text, #c4281c); pointer-events: auto; }
+.img-state.err .img-spin { display: none; }
+.img-spin { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid rgba(0, 113, 227, .22); border-top-color: var(--primary); animation: spin 800ms linear infinite; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .img-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
 .img-wrap::-webkit-scrollbar-track { background: rgba(0, 113, 227, .07); }
@@ -755,7 +762,7 @@ table.grid { border-collapse: collapse; width: 100%; font-variant-numeric: tabul
 
 @media (prefers-reduced-motion: reduce) {
   .btn:active:not(:disabled), .tool:active:not(:disabled) { transform: none; }
-  .mk.busy, .mk.busy::after, .img-wrap img.loading, .fields.stagger-in .fcell, .grid.stagger-in tr, .doc-list.stagger-in .doc,
+  .mk.busy, .mk.busy::after, .img-state, .img-spin, .fields.stagger-in .fcell, .grid.stagger-in tr, .doc-list.stagger-in .doc,
   .empty.stagger-in .empty-phone, .empty.stagger-in .empty-ways > *, .check-line.pulse, .tab-body.match-cut, .doc.arrive { animation: none; }
   .slider.ready, .ink.ready, .ink.ready.leftward, .desk, .search-clear, .sel-bar, .search-box, .search-box input { transition: none; }
   .sel-bar.hidden, .search-clear.hidden { transform: none; }

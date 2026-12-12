@@ -173,6 +173,10 @@
     <div id="review" class="review hidden">
       <div class="pane original">
         <div class="img-wrap" id="imgWrap"><img id="rvImg" alt="" draggable="false"></div>
+        <div class="img-state hidden" id="imgState" role="status" aria-live="polite">
+          <span class="img-spin" aria-hidden="true"></span><span id="imgStateText"></span>
+          <button class="btn small hidden" id="imgRetry" type="button" data-i18n="imgRetry"></button>
+        </div>
         <div class="badge-float hidden" id="rvBadge"><svg class="i"><use href="#i-check"/></svg><span data-i18n="enhancedLong"></span></div>
         <div class="photo-bar" role="toolbar">
           <span id="rvPages" class="pages"></span>
