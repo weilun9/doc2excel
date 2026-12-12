@@ -891,6 +891,21 @@ pub fn annotate(table: &mut Table, text: &str) {
         }
         row[match_col] = describe(&hit, src);
     }
+    // barcode first, as in DynaMod's purchase entry (Stock Barcode, Stock
+    // Description, ...): the table reads in the same order as the screen it is
+    // typed into
+    if bc_col > 0 {
+        let c = table.columns.remove(bc_col);
+        table.columns.insert(0, c);
+        for row in table.rows.iter_mut() {
+            if row.len() > bc_col {
+                let v = row.remove(bc_col);
+                row.insert(0, v);
+            } else {
+                row.insert(0, String::new());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1071,13 +1086,15 @@ mod tests {
             ..Default::default()
         };
         annotate(&mut t, "");
-        assert_eq!(t.columns[5..], ["Barcode".to_string(), "Match".to_string()]);
-        assert_eq!(t.rows[0][5], "955699666682");
+        // barcode first (as in DynaMod), the match note last
+        assert_eq!(t.columns, ["Barcode", "Product", "QTY", "U.P", "DISC", "AMT(RM)", "Match"]);
+        assert_eq!((t.rows[0][0].as_str(), t.rows[0][1].as_str()), ("955699666682", "#MW 1PC S/TUNA"));
         assert!(t.rows[0][6].starts_with('✓'), "{}", t.rows[0][6]);
-        assert_eq!(t.rows[1][5], "955699622255");
+        assert_eq!(t.rows[1][0], "955699622255");
         assert!(t.rows[1][6].starts_with('?') && t.rows[1][6].contains("请核对"), "{}", t.rows[1][6]);
-        assert_eq!(t.rows[2][5], "");
+        assert_eq!(t.rows[2][0], "");
         assert!(t.rows[2][6].starts_with('✗'));
+        assert!(t.rows.iter().all(|r| r.len() == t.columns.len()));
         // another supplier: table untouched
         let mut g = Table { columns: vec!["Desc".into()], rows: vec![vec!["O.C. WHITE".into()]], ..Default::default() };
         annotate(&mut g, "GARDENIA BAKERIES");
@@ -1208,10 +1225,10 @@ mod tests {
             ..Default::default()
         };
         annotate(&mut t, "");
-        assert_eq!(t.columns[5..], ["Barcode".to_string(), "Match".to_string()]);
-        assert_eq!((t.rows[0][0].as_str(), t.rows[0][5].as_str()), ("YING TA0 R0U 2KG", "955759110139"));
+        assert_eq!(t.columns, ["Barcode", "Description", "Qty", "UOM", "Unit Price", "Amount", "Match"]);
+        assert_eq!((t.rows[0][1].as_str(), t.rows[0][0].as_str()), ("YING TA0 R0U 2KG", "955759110139"));
         assert!(t.rows[0][6].starts_with('✓'), "{}", t.rows[0][6]);
-        assert_eq!((t.rows[1][5].as_str(), t.rows[1][6].as_str()), ("", ""));
+        assert_eq!((t.rows[1][0].as_str(), t.rows[1][6].as_str()), ("", ""));
         TEST_STOCK.with(|t| *t.borrow_mut() = None);
     }
 
@@ -1236,9 +1253,10 @@ mod tests {
         };
         annotate(&mut t, "");
         assert_eq!(t.columns.len(), 5, "codes go into the handwritten barcode column; Match added");
-        assert_eq!(t.rows[0][2], "955605759301");
-        assert_eq!(t.rows[1][2], "BEER BOTTLE");
-        assert_eq!(t.rows[2][2], "PVC");
+        assert_eq!(t.columns[0], "Handwritten Barcode", "moved first");
+        assert_eq!(t.rows[0][0], "955605759301");
+        assert_eq!(t.rows[1][0], "BEER BOTTLE");
+        assert_eq!(t.rows[2][0], "PVC");
         assert!(t.rows[2][4].contains("PVC"));
     }
 
