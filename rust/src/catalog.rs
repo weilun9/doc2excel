@@ -315,6 +315,12 @@ pub fn for_text(text: &str) -> Option<Sources> {
     Some(Sources { supplier, everything: stock.map(|s| s.everything.clone()) })
 }
 
+/// A line that matched nothing lists up to this many DynaMod products that
+/// are at least this alike (a match needs 0.55): suggestions only, the
+/// barcode is not filled in.
+const SUGGEST_COUNT: usize = 3;
+const SUGGEST_MIN: f64 = 0.3;
+
 /// Where a supplier's product names are looked up, in order: the supplier's
 /// own products (built-in table, then its Group in the DynaMod export), then
 /// every product in the DynaMod export - a product the supplier's list misses.
@@ -333,6 +339,23 @@ pub struct Hit<'a> {
 impl Sources {
     pub fn name(&self) -> &str {
         &self.supplier[0].name
+    }
+
+    /// For a line that matched nothing: the closest products in all of
+    /// DynaMod (else the supplier's list), to pick from by hand.
+    pub fn suggest(&self, name: &str, unit_price: Option<f64>) -> Vec<(f64, &Product)> {
+        let list: Vec<&Arc<Catalog>> = self.everything.iter().chain(&self.supplier).collect();
+        let mut out: Vec<(f64, &Product)> = vec![];
+        for c in list {
+            for (s, p) in c.nearest(name, unit_price, SUGGEST_COUNT, SUGGEST_MIN) {
+                if !out.iter().any(|(_, q)| q.barcode == p.barcode) {
+                    out.push((s, p));
+                }
+            }
+        }
+        out.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        out.truncate(SUGGEST_COUNT);
+        out
     }
 
     pub fn lookup(&self, name: &str, unit_price: Option<f64>) -> Option<Hit<'_>> {
@@ -604,14 +627,41 @@ impl Catalog {
         if let Some(p) = self.products.iter().find(|p| p.norm_desc == n || p.compact_desc == c) {
             return Some(Match { product: p, kind: Kind::Exact, score: 1.0, also: None });
         }
-        let words = weighted(&n);
+        let scored = self.scored(&n, &c, unit_price);
+        let (best, p) = *scored.first()?;
+        if best < 0.55 {
+            return None;
+        }
+        let also = scored.get(1).filter(|(s, _)| best - s < 0.08).map(|(_, q)| *q);
+        Some(Match { product: p, kind: Kind::Similar, score: best.min(1.0), also })
+    }
+
+    /// The closest products below the bar for a match: suggestions for a
+    /// line that matched nothing (best first, at least `min` alike).
+    pub fn nearest(&self, name: &str, unit_price: Option<f64>, k: usize, min: f64) -> Vec<(f64, &Product)> {
+        let (n, c) = (normalize(name), compact(name));
+        if n.is_empty() || c.is_empty() {
+            return vec![];
+        }
+        self.scored(&n, &c, unit_price).into_iter().filter(|(s, _)| *s >= min).take(k).collect()
+    }
+
+    /// Every product worth comparing, with its likeness to the name, best first.
+    fn scored(&self, n: &str, c: &str, unit_price: Option<f64>) -> Vec<(f64, &Product)> {
+        let words = weighted(n);
         // a whole DynaMod stock list (thousands of products): only products
-        // sharing a word with the name are worth comparing letter by letter
+        // sharing a word, or four letters in a row (a word OCR misread), with
+        // the name are worth comparing letter by letter
         let big = self.products.len() > 2000;
+        let grams: Vec<&str> = (0..c.len().saturating_sub(3)).filter_map(|i| c.get(i..i + 4)).collect();
+        let worth = |p: &Product| {
+            p.words.iter().any(|(w, _)| w.len() >= 3 && words.iter().any(|(q, _)| q == w))
+                || grams.iter().any(|g| p.compact_desc.contains(g) || p.compact_alias.contains(g))
+        };
         let mut scored: Vec<(f64, &Product)> = self
             .products
             .iter()
-            .filter(|p| !big || p.words.iter().any(|(w, _)| w.len() >= 3 && words.iter().any(|(q, _)| q == w)))
+            .filter(|p| !big || worth(p))
             .map(|p| {
                 let by_words = similarity(&words, &p.words).max(if p.norm_alias.is_empty() {
                     0.0
@@ -619,10 +669,10 @@ impl Catalog {
                     similarity(&words, &weighted(&p.norm_alias))
                 });
                 // a misread or missing letter ("#WC/RS/BERRY" for "#MW C/R S/BERRY")
-                let by_letters = letter_similarity(&c, &p.compact_alias).max(letter_similarity(&c, &p.compact_desc));
+                let by_letters = letter_similarity(c, &p.compact_alias).max(letter_similarity(c, &p.compact_desc));
                 // a name cut short on the receipt ("PEANUT BTTR W/" for
                 // "PEANUT BUTTER WITH CHOCOLATE STRIPES 200GM")
-                let by_start = if starts_like(&n, &p.norm_desc) || starts_like(&n, &p.norm_alias) { 0.9 } else { 0.0 };
+                let by_start = if starts_like(n, &p.norm_desc) || starts_like(n, &p.norm_alias) { 0.9 } else { 0.0 };
                 let mut s = by_words.max(by_letters).max(by_start);
                 if let (Some(u), Some(c)) = (unit_price, p.cost) {
                     if (u - c).abs() < 0.015 {
@@ -633,19 +683,27 @@ impl Catalog {
             })
             .collect();
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
-        let (best, p) = *scored.first()?;
-        if best < 0.55 {
-            return None;
-        }
-        let also = scored.get(1).filter(|(s, _)| best - s < 0.08).map(|(_, q)| *q);
-        Some(Match { product: p, kind: Kind::Similar, score: best.min(1.0), also })
+        scored
     }
 }
 
 /// The text shown in a table's "Match" column for a line.
-pub fn describe(hit: &Option<Hit>, src: &Sources) -> String {
+/// `near`: the closest DynaMod products for a line that matched nothing
+/// (Sources::suggest).
+pub fn describe(hit: &Option<Hit>, src: &Sources, near: &[(f64, &Product)]) -> String {
     match hit {
-        None => format!("✗ 不在 {} 条码表", src.name()),
+        None => {
+            let searched = if src.everything.is_some() {
+                format!("✗ 不在 {} 的货品里，DynaMod 全部货品里也没找到", src.name())
+            } else {
+                format!("✗ 不在 {} 条码表", src.name())
+            };
+            if near.is_empty() {
+                return searched;
+            }
+            let list: Vec<String> = near.iter().map(|(s, p)| format!("{} {}（相似 {:.0}%）", p.barcode, p.desc, s.min(1.0) * 100.0)).collect();
+            format!("{searched}；最接近的：{}，请核对后手动填条码", list.join("；"))
+        }
         Some(Hit { m, elsewhere }) => {
             let p = m.product;
             let mut extra = vec![];
@@ -889,7 +947,8 @@ pub fn annotate(table: &mut Table, text: &str) {
                 row[bc_col] = h.m.product.barcode.clone();
             }
         }
-        row[match_col] = describe(&hit, src);
+        let near = if hit.is_none() { src.suggest(&name, price) } else { vec![] };
+        row[match_col] = describe(&hit, src, &near);
     }
     // barcode first, as in DynaMod's purchase entry (Stock Barcode, Stock
     // Description, ...): the table reads in the same order as the screen it is
@@ -1280,7 +1339,7 @@ mod tests {
         let src = for_text("MIGHTY BAKERY SDN. BHD.").unwrap();
         let h = src.lookup("Peanut Bttr W/", Some(4.05)).unwrap();
         assert_eq!((h.m.product.barcode.as_str(), h.elsewhere), ("955775552131", true));
-        let text = describe(&Some(h), &src);
+        let text = describe(&Some(h), &src, &[]);
         assert!(text.starts_with('?') && text.contains("不在 Mighty Bakery 的货品里"), "{text}");
         // the supplier's own product wins when it matches
         let h = src.lookup("#MW 1PC S/TUNA", Some(1.33)).unwrap();
@@ -1288,4 +1347,40 @@ mod tests {
         TEST_STOCK.with(|t| *t.borrow_mut() = None);
     }
 
+
+    /// A real DynaMod list has thousands of products; a word misread by OCR
+    /// must still find its product, and a line that matches nothing lists
+    /// the closest ones.
+    #[test]
+    fn all_of_dynamod_is_searched_and_suggested() {
+        let mut codes: Vec<(String, String, String)> = (0..2500)
+            .map(|i| (format!("9550000{i:05}"), format!("X-{i}"), format!("FILLER ITEM NUMBER {i} {}", ["APPLE", "MANGO", "TEA", "SOAP"][i % 4])))
+            .collect();
+        codes.push(("955797950021".into(), "11-23-002-0".into(), "TEMBAKAU HITAM 20G".into()));
+        codes.push(("955797950038".into(), "11-23-003-0".into(), "TEMBAKAU PUTEH 20G".into()));
+        let rows: Vec<(&str, &str, &str)> = codes.iter().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())).collect();
+        let mut stock = Arc::try_unwrap(stock_of(&rows)).ok().unwrap();
+        // the supplier's own group in the export knows none of these
+        stock.suppliers = vec![Arc::new(Catalog { name: "DynaMod QIN LONG (M) SDN.BHD.".into(), keywords: vec!["QINLONG".into()], products: vec![] })];
+        TEST_STOCK.with(|t| *t.borrow_mut() = Some(Arc::new(stock)));
+        let src = for_text("QIN LONG (M) SDN. BHD.\nINVOICE").unwrap();
+        // both words misread: no word in common, found by its letters
+        let h = src.lookup("TEMBAKAV HlTAM 20G", None).expect("found in all of DynaMod");
+        assert_eq!((h.m.product.barcode.as_str(), h.elsewhere), ("955797950021", true));
+        // nothing close enough: no barcode, but the nearest are named
+        let mut t = Table {
+            title: "QIN LONG (M) SDN. BHD.".into(),
+            columns: vec!["Description".into(), "Qty".into()],
+            rows: vec![vec!["TEMBAKAU GULUNG BESAR".into(), "2".into()]],
+            ..Default::default()
+        };
+        annotate(&mut t, "");
+        let (bc, note) = (&t.rows[0][0], &t.rows[0][3]);
+        assert_eq!(bc, "", "a suggestion is not filled in");
+        assert!(note.starts_with("✗ 不在 DynaMod QIN LONG (M) SDN.BHD. 的货品里，DynaMod 全部货品里也没找到"), "{note}");
+        assert!(note.contains("最接近的：") && note.contains("955797950021 TEMBAKAU HITAM 20G（相似 ")
+                && note.contains("955797950038 TEMBAKAU PUTEH 20G"), "{note}");
+        assert!(!note.contains("FILLER"), "{note}");
+        TEST_STOCK.with(|t| *t.borrow_mut() = None);
+    }
 }
