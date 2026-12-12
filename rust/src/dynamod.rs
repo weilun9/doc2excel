@@ -612,16 +612,19 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
                 problems.push(format!("条码 {} 是从单上写的字读出来的，请核对", f.barcode));
             }
         }
-        if let (Some(cat), true) = (cat.as_deref(), written.is_none() && fixed.is_none() && system.is_empty() && r.hand.is_empty()) {
+        if let (Some(cat), true) = (cat.as_ref(), written.is_none() && fixed.is_none() && system.is_empty() && r.hand.is_empty()) {
             let unit = r.amount.filter(|_| r.qty != 0.0).map(|a| a / r.qty);
-            if let Some(m) = cat.lookup(&r.name, unit) {
+            if let Some(hit) = cat.lookup(&r.name, unit) {
+                let m = &hit.m;
                 if barcode.is_empty() {
                     barcode = m.product.barcode.clone();
                 }
                 if barcode == m.product.barcode && !m.product.in_dynamod() {
                     problems.push(format!("{} {} 不在 DynaMod 资料库，先在 DynaMod 建这个货品", m.product.barcode, m.product.desc));
                 }
-                if m.kind == crate::catalog::Kind::Similar && barcode == m.product.barcode {
+                if hit.elsewhere && barcode == m.product.barcode {
+                    problems.push(format!("{} {} 不在这个供应商的货品里，是从 DynaMod 全部货品中找到的，请核对", m.product.barcode, m.product.desc));
+                } else if m.kind == crate::catalog::Kind::Similar && barcode == m.product.barcode {
                     problems.push(format!("条码按相似商品推测（{} {}），请核对", m.product.barcode, m.product.desc));
                 }
             }

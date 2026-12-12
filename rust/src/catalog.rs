@@ -86,6 +86,18 @@ impl Product {
 }
 
 /// "#MW C/R B/SUGAR" -> "MWCRBSUGAR"; weights (55G, 280GM) dropped.
+/// `short` (2+ words) is the start of `long`, word by word; its last word
+/// may be cut ("PEANUT BUTTER WI" starts "PEANUT BUTTER WITH CHOCOLATE").
+fn starts_like(short: &str, long: &str) -> bool {
+    let a: Vec<&str> = short.split(' ').filter(|w| !w.is_empty()).collect();
+    let b: Vec<&str> = long.split(' ').filter(|w| !w.is_empty()).collect();
+    if a.len() < 2 || a.len() >= b.len() {
+        return false;
+    }
+    let last = a.len() - 1;
+    a.iter().zip(&b).enumerate().all(|(i, (x, y))| x == y || (i == last && x.len() >= 2 && y.starts_with(x)))
+}
+
 fn compact(s: &str) -> String {
     static WEIGHT: LazyLock<Regex> = LazyLock::new(|| rx(r"\b\d+\s*(GM|GMS|GRAM|G)\b"));
     WEIGHT.replace_all(&s.to_uppercase(), "").chars().filter(char::is_ascii_alphanumeric).collect()
@@ -187,6 +199,9 @@ static WORDS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
         ("WHOLMEMEAL", "WHOLEMEAL"),
         ("BUTTERSCOTH", "BUTTERSCOTCH"),
         ("CUPCAKE", "CUP CAKE"),
+        ("BTTR", "BUTTER"),
+        ("BTR", "BUTTER"),
+        ("W", "WITH"),
     ])
 });
 
@@ -285,14 +300,64 @@ static CATALOGS: LazyLock<Vec<Arc<Catalog>>> = LazyLock::new(|| FILES.iter().map
 /// The catalog of the supplier named in a document's text, if there is one:
 /// a built-in catalog first (it knows the names printed on the supplier's
 /// documents), else the supplier's items in the user's DynaMod stock export.
-pub fn for_text(text: &str) -> Option<Arc<Catalog>> {
+pub fn for_text(text: &str) -> Option<Sources> {
     let up = dynamod::norm_key(text).replace(' ', "");
     let letters = alnum(text);
     let hit = |c: &&Arc<Catalog>| c.keywords.iter().any(|k| up.contains(k.as_str()) || letters.contains(k.as_str()));
-    if let Some(c) = CATALOGS.iter().find(hit) {
-        return Some(c.clone());
+    let stock = stock();
+    let mut supplier: Vec<Arc<Catalog>> = CATALOGS.iter().find(hit).cloned().into_iter().collect();
+    if let Some(g) = stock.as_ref().and_then(|s| s.suppliers.iter().find(hit).cloned()) {
+        supplier.push(g);
     }
-    stock().and_then(|s| s.suppliers.iter().find(hit).cloned())
+    if supplier.is_empty() {
+        return None;
+    }
+    Some(Sources { supplier, everything: stock.map(|s| s.everything.clone()) })
+}
+
+/// Where a supplier's product names are looked up, in order: the supplier's
+/// own products (built-in table, then its Group in the DynaMod export), then
+/// every product in the DynaMod export - a product the supplier's list misses.
+pub struct Sources {
+    pub supplier: Vec<Arc<Catalog>>,
+    pub everything: Option<Arc<Catalog>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Hit<'a> {
+    pub m: Match<'a>,
+    /// found among all DynaMod products, not the supplier's
+    pub elsewhere: bool,
+}
+
+impl Sources {
+    pub fn name(&self) -> &str {
+        &self.supplier[0].name
+    }
+
+    pub fn lookup(&self, name: &str, unit_price: Option<f64>) -> Option<Hit<'_>> {
+        let mut best: Option<Match> = None;
+        for c in &self.supplier {
+            if let Some(m) = c.lookup(name, unit_price) {
+                if m.kind == Kind::Exact {
+                    return Some(Hit { m, elsewhere: false });
+                }
+                if best.as_ref().is_none_or(|b| m.score > b.score) {
+                    best = Some(m);
+                }
+            }
+        }
+        // the rest of DynaMod: taken only when clearly closer than the supplier's best
+        if let Some(m) = self.everything.as_ref().and_then(|all| all.lookup(name, unit_price)) {
+            let same = best.as_ref().is_some_and(|b| b.product.barcode == m.product.barcode);
+            let closer = best.as_ref().is_none_or(|b| m.kind == Kind::Exact || m.score > b.score + 0.05);
+            if !same && closer {
+                let also = best.as_ref().map(|b| b.product).or(m.also);
+                return Some(Hit { m: Match { also, ..m }, elsewhere: true });
+            }
+        }
+        best.map(|m| Hit { m, elsewhere: false })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +376,8 @@ pub struct StockList {
     pub items: usize,
     /// one catalog per supplier, when the export has a supplier column
     pub suppliers: Vec<Arc<Catalog>>,
+    /// every product with a description
+    pub everything: Arc<Catalog>,
 }
 
 /// A barcode as DynaMod and scanners use it: 8 to 14 digits.
@@ -383,6 +450,7 @@ pub fn read_stock(path: &Path) -> Result<StockList, String> {
     let mut barcodes: HashMap<String, (String, String)> = HashMap::new();
     let mut ids = std::collections::HashSet::new();
     let mut by_supplier: Vec<(String, Vec<Product>)> = vec![];
+    let mut all: Vec<Product> = vec![];
     let mut found_header = false;
     for sheet in wb.sheet_names() {
         let Ok(range) = wb.worksheet_range(&sheet) else { continue };
@@ -425,6 +493,9 @@ pub fn read_stock(path: &Path) -> Result<StockList, String> {
             let cost = at(r, cost_col).replace(',', "").trim().parse().ok();
             let supplier = at(r, sup_col);
             for b in codes {
+                if !barcodes.contains_key(&b) && !desc.is_empty() {
+                    all.push(Product::new(b.clone(), id.clone(), desc.clone(), String::new(), cost, String::new()));
+                }
                 barcodes.entry(b.clone()).or_insert_with(|| (id.clone(), desc.clone()));
                 if !supplier.trim().is_empty() && !desc.is_empty() {
                     let s = supplier.trim().to_string();
@@ -457,7 +528,8 @@ pub fn read_stock(path: &Path) -> Result<StockList, String> {
             Some(Arc::new(Catalog { name: format!("DynaMod {name}"), keywords: vec![key], products }))
         })
         .collect();
-    Ok(StockList { items: ids.len(), barcodes, suppliers })
+    let everything = Arc::new(Catalog { name: "DynaMod".into(), keywords: vec![], products: all });
+    Ok(StockList { items: ids.len(), barcodes, suppliers, everything })
 }
 
 struct Loaded {
@@ -533,9 +605,13 @@ impl Catalog {
             return Some(Match { product: p, kind: Kind::Exact, score: 1.0, also: None });
         }
         let words = weighted(&n);
+        // a whole DynaMod stock list (thousands of products): only products
+        // sharing a word with the name are worth comparing letter by letter
+        let big = self.products.len() > 2000;
         let mut scored: Vec<(f64, &Product)> = self
             .products
             .iter()
+            .filter(|p| !big || p.words.iter().any(|(w, _)| w.len() >= 3 && words.iter().any(|(q, _)| q == w)))
             .map(|p| {
                 let by_words = similarity(&words, &p.words).max(if p.norm_alias.is_empty() {
                     0.0
@@ -544,7 +620,10 @@ impl Catalog {
                 });
                 // a misread or missing letter ("#WC/RS/BERRY" for "#MW C/R S/BERRY")
                 let by_letters = letter_similarity(&c, &p.compact_alias).max(letter_similarity(&c, &p.compact_desc));
-                let mut s = by_words.max(by_letters);
+                // a name cut short on the receipt ("PEANUT BTTR W/" for
+                // "PEANUT BUTTER WITH CHOCOLATE STRIPES 200GM")
+                let by_start = if starts_like(&n, &p.norm_desc) || starts_like(&n, &p.norm_alias) { 0.9 } else { 0.0 };
+                let mut s = by_words.max(by_letters).max(by_start);
                 if let (Some(u), Some(c)) = (unit_price, p.cost) {
                     if (u - c).abs() < 0.015 {
                         s += 0.1; // same price as the catalog cost: very likely this one
@@ -564,10 +643,10 @@ impl Catalog {
 }
 
 /// The text shown in a table's "Match" column for a line.
-pub fn describe(m: &Option<Match>, catalog: &Catalog) -> String {
-    match m {
-        None => format!("✗ 不在 {} 条码表", catalog.name),
-        Some(m) => {
+pub fn describe(hit: &Option<Hit>, src: &Sources) -> String {
+    match hit {
+        None => format!("✗ 不在 {} 条码表", src.name()),
+        Some(Hit { m, elsewhere }) => {
             let p = m.product;
             let mut extra = vec![];
             let id = p.dynamod_id();
@@ -578,6 +657,9 @@ pub fn describe(m: &Option<Match>, catalog: &Catalog) -> String {
             }
             if !p.note.is_empty() && id.is_some() {
                 extra.push(p.note.clone());
+            }
+            if *elsewhere {
+                extra.insert(0, format!("不在 {} 的货品里，是在 DynaMod 全部货品中找到的", src.name()));
             }
             let note = if extra.is_empty() { String::new() } else { format!("（{}）", extra.join("；")) };
             match m.kind {
@@ -798,16 +880,16 @@ pub fn annotate(table: &mut Table, text: &str) {
             row[match_col] = describe_found(&f);
             continue;
         }
-        let Some(cat) = cat.as_deref() else { continue };
+        let Some(src) = cat.as_ref() else { continue };
         let name = row[name_col].trim().to_string();
         let price = price_col.and_then(|j| dynamod::to_num(&row[j]));
-        let m = cat.lookup(&name, price);
+        let hit = src.lookup(&name, price);
         if row[bc_col].trim().is_empty() {
-            if let Some(m) = &m {
-                row[bc_col] = m.product.barcode.clone();
+            if let Some(h) = &hit {
+                row[bc_col] = h.m.product.barcode.clone();
             }
         }
-        row[match_col] = describe(&m, cat);
+        row[match_col] = describe(&hit, src);
     }
 }
 
@@ -817,7 +899,7 @@ mod tests {
     use crate::table::Field;
 
     fn mighty() -> &'static Catalog {
-        assert!(for_text("MIGHTY BAKERY SDN. BHD. 199501029769").is_some_and(|c| c.name == "Mighty Bakery"));
+        assert!(for_text("MIGHTY BAKERY SDN. BHD. 199501029769").is_some_and(|c| c.name() == "Mighty Bakery"));
         CATALOGS[0].as_ref()
     }
 
@@ -1057,12 +1139,12 @@ mod tests {
         assert!(!other.in_dynamod(), "not in this export");
         // a supplier with no built-in table: its items in the export
         let q = for_text("QIN LONG (M) SDN. BHD.\nINVOICE").expect("supplier from the export");
-        assert_eq!(q.lookup("TEMBAKAU HITAM 20G", Some(4.0)).unwrap().product.barcode, "955797950021");
+        assert_eq!(q.lookup("TEMBAKAU HITAM 20G", Some(4.0)).unwrap().m.product.barcode, "955797950021");
         let so = for_text("Southern Lot Stationery (M) Sdn Bhd\nTax Invoice").expect("written differently");
-        assert_eq!(so.lookup("MAS A4 SCIENCE EXERCISE BK", None).unwrap().product.barcode, "955797250603");
+        assert_eq!(so.lookup("MAS A4 SCIENCE EXERCISE BK", None).unwrap().m.product.barcode, "955797250603");
         assert!(for_text("NA").is_none());
         assert_eq!(supplier_key("CHAMPION VEGETARIAN FOOD ENTERPRISE").as_deref(), Some("CHAMPIONVEGETARIANFOOD"));
-        assert_eq!(for_text("MIGHTY BAKERY SDN BHD").unwrap().name, "Mighty Bakery", "built-in table first");
+        assert_eq!(for_text("MIGHTY BAKERY SDN BHD").unwrap().name(), "Mighty Bakery", "built-in table first");
         TEST_STOCK.with(|t| *t.borrow_mut() = None);
 
         std::fs::write(dir.join("bad.xlsx"), b"not a workbook").unwrap();
@@ -1073,7 +1155,9 @@ mod tests {
 
     fn stock_of(codes: &[(&str, &str, &str)]) -> Arc<StockList> {
         let barcodes = codes.iter().map(|(b, id, d)| (b.to_string(), (id.to_string(), d.to_string()))).collect();
-        Arc::new(StockList { barcodes, items: codes.len(), suppliers: vec![] })
+        let products = codes.iter().map(|(b, id, d)| Product::new(b.to_string(), id.to_string(), d.to_string(), String::new(), None, String::new())).collect();
+        let everything = Arc::new(Catalog { name: "DynaMod".into(), keywords: vec![], products });
+        Arc::new(StockList { barcodes, items: codes.len(), suppliers: vec![], everything })
     }
 
     /// The CAHAYA GUNUNG receipt: barcodes written beside each line, read by
@@ -1156,6 +1240,34 @@ mod tests {
         assert_eq!(t.rows[1][2], "BEER BOTTLE");
         assert_eq!(t.rows[2][2], "PVC");
         assert!(t.rows[2][4].contains("PVC"));
+    }
+
+
+    /// Mighty receipt: "Peanut Bttr W/" is not in the built-in Mighty table;
+    /// the rest of DynaMod has it (the receipt cuts the name short).
+    #[test]
+    fn supplier_first_then_all_of_dynamod() {
+        assert!(starts_like("PEANUT BUTTER WITH", "PEANUT BUTTER WITH CHOCOLATE SRIPES 200G"));
+        assert!(starts_like("PEANUT BUTTER WI", "PEANUT BUTTER WITH CHOCOLATE"));
+        assert!(!starts_like("PEANUT BUTTER", "CHOCOLATE PEANUT BUTTER 170G"));
+        assert!(!starts_like("PEANUT", "PEANUT BUTTER"), "one word says too little");
+        TEST_STOCK.with(|t| {
+            *t.borrow_mut() = Some(stock_of(&[
+                ("955775552131", "955775552131", "PEANUT BUTTER WITH CHOCOLATE SRIPES 200GM"),
+                ("955699677744", "12-08-046-0", "MW CHOCOLATE PEANUT BUTTER 170GM"),
+                ("955699622233", "12-08-015-0", "MW 1PC SPICY TUNA 85G"),
+                ("955111111111", "X-1", "TUNA FLAKES IN OIL 150G"),
+            ]))
+        });
+        let src = for_text("MIGHTY BAKERY SDN. BHD.").unwrap();
+        let h = src.lookup("Peanut Bttr W/", Some(4.05)).unwrap();
+        assert_eq!((h.m.product.barcode.as_str(), h.elsewhere), ("955775552131", true));
+        let text = describe(&Some(h), &src);
+        assert!(text.starts_with('?') && text.contains("不在 Mighty Bakery 的货品里"), "{text}");
+        // the supplier's own product wins when it matches
+        let h = src.lookup("#MW 1PC S/TUNA", Some(1.33)).unwrap();
+        assert!(!h.elsewhere && h.m.kind == Kind::Exact, "{h:?}");
+        TEST_STOCK.with(|t| *t.borrow_mut() = None);
     }
 
 }
