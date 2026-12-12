@@ -335,10 +335,13 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; cursor: pointer; bo
 @keyframes row-in { from { opacity: 0; transform: translateY(-6px); } }
 .doc.leaving { opacity: 0; transform: translateX(-10px); pointer-events: none; }
 .doc input { margin-top: 3px; }
+/* reviewed for REVIEWED_AFTER_MS (app.js); the open row's blue wins below */
+.doc.reviewed { background: var(--ok-bg); }
 .doc.open { background: var(--primary-container); color: var(--on-primary-container); }
 .doc.open .doc-meta:not(.err):not(.warn) { color: #1b4f8a; }
 .doc:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) { .doc:not(.open):hover { background: rgba(118, 118, 128, .08); } }
+@media (hover: hover) and (pointer: fine) { .doc.reviewed:not(.open):hover { background: color-mix(in srgb, var(--green) 17%, transparent); } }
 
 /* Double-ring smooth busy loader */
 .mk { width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid var(--primary); background: var(--surface); flex-shrink: 0; margin-top: 3px; }

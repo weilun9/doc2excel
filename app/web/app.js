@@ -225,7 +225,7 @@ async function refresh() {
   renderChips();
   if (RV.doc) {
     const s = STATE.docs.find((d) => d.id === RV.doc.id);
-    if (!s) { RV.doc = null; }
+    if (!s) { forgetReviewTime(RV.doc.id); RV.doc = null; }
     else if ((s.status !== RV.doc.status || s.img_ver !== RV.doc.img_ver) && !RV.editing) {
       await openReview(RV.doc.id, true);
     }
@@ -426,6 +426,7 @@ function patchDocRow(row, d) {
   erp.classList.toggle("failed", d.erp_state === "failed");
   erp.classList.toggle("hidden", !d.erp_state);
   if (d.erp_message) erp.title = d.erp_message; else erp.removeAttribute("title");
+  markReviewed(row, d.id);
 }
 function matchesSearch(d, q) {
   if (!q) return true;
@@ -557,6 +558,7 @@ $("#docList").addEventListener("click", async (e) => {
       return toast(String(err.message || err), 5000);
     }
     selected.delete(id);
+    forgetReviewTime(id);
     if (RV.doc && RV.doc.id === id) { RV.doc = null; RV.editing = false; }
     refresh();
     return;
@@ -832,6 +834,63 @@ $("#dmPickOut").onclick = async () => {
 // ---------------- review / edit ----------------
 // textDraft: the OCR text being edited (null = not changed, show the doc's own text)
 const RV = { doc: null, draft: null, undo: [], editing: false, page: 0, zoom: 1, viewRot: 0, loading: false, textDraft: null };
+
+// ---------------- review time ----------------
+// Time each document has been open in the review screen while the window is
+// in front (paused on another document, a blurred window or a hidden page),
+// kept per doc id in localStorage. Past REVIEWED_AFTER_MS the list marks the
+// document as reviewed.
+const REVIEWED_AFTER_MS = 10 * 60 * 1000;
+const RT_KEY = "d2x.reviewTime";
+const RT = { times: {}, id: null, since: 0, saved: 0 };
+try { RT.times = JSON.parse(localStorage.getItem(RT_KEY)) || {}; } catch { RT.times = {}; }
+const isReviewed = (id) => (RT.times[id] || 0) >= REVIEWED_AFTER_MS;
+function saveReviewTime() {
+  try { localStorage.setItem(RT_KEY, JSON.stringify(RT.times)); } catch { /* storage full or off: keep counting in memory */ }
+  RT.saved = Date.now();
+}
+// Add the time since the last call to the document being timed, then time
+// the document in front now (or none). Called every second and on every
+// change of document, focus or visibility.
+function reviewTick(force) {
+  const now = Date.now();
+  const timed = RT.id;
+  if (timed && RT.since) {
+    const before = isReviewed(timed);
+    RT.times[timed] = (RT.times[timed] || 0) + (now - RT.since);
+    if (!before && isReviewed(timed)) {
+      const row = docRows.get(timed);
+      if (row) markReviewed(row, timed);
+      force = true;
+    }
+  }
+  const shown = RV.doc && !$("#review").classList.contains("hidden");
+  const front = document.visibilityState === "visible" && document.hasFocus() && shown ? RV.doc.id : null;
+  if (front !== timed) force = true;
+  RT.id = front;
+  RT.since = front ? now : 0;
+  if (force || now - RT.saved > 5000) saveReviewTime();
+}
+function forgetReviewTime(id) {
+  if (RT.id === id) { RT.id = null; RT.since = 0; }
+  if (id in RT.times) { delete RT.times[id]; saveReviewTime(); }
+}
+function markReviewed(row, id) {
+  const on = isReviewed(id);
+  row.classList.toggle("reviewed", on);
+  if (on) {
+    row.title = t("reviewedHint");
+    const name = row.querySelector(".doc-title")?.textContent || "";
+    row.setAttribute("aria-label", `${name} — ${t("reviewedHint")}`);
+  } else {
+    row.removeAttribute("title");
+    row.removeAttribute("aria-label");
+  }
+}
+setInterval(() => reviewTick(), 1000);
+for (const ev of ["focus", "blur"]) window.addEventListener(ev, () => reviewTick(true));
+document.addEventListener("visibilitychange", () => reviewTick(true));
+window.addEventListener("pagehide", () => reviewTick(true));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ---- OCR text: tidy into aligned columns ----
@@ -893,7 +952,9 @@ async function openReview(id, keepPage) {
   try {
     const doc = await api(`/api/doc/${id}`);
     const sameDoc = RV.doc && RV.doc.id === id;
+    reviewTick();   // the time so far goes to the document shown until now
     RV.doc = doc;
+    reviewTick(true);
     RV.draft = clone(doc.table || { title: "", fields: [], columns: ["Text"], rows: [] });
     RV.undo = [];
     RV.textDraft = null;
