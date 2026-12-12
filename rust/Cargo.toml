@@ -56,6 +56,11 @@ windows = { version = "0.62", features = [
 ] }
 
 
+# image work (imageproc, image) is far too slow unoptimised: the crop tests
+# take over a minute; dependencies only, our own code stays debuggable
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "thin"
