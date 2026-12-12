@@ -592,6 +592,26 @@ pub fn describe(m: &Option<Match>, catalog: &Catalog) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Fixed DynaMod codes
+//
+// Returnable packaging on beer invoices has no barcode of its own: DynaMod
+// keeps it under word codes. A line with no barcode whose name is a PVC crate
+// or empty beer bottles gets that code ("12'S CARLSBERG (BOTTLE)" is beer, not
+// an empty bottle: only a name starting with BEER BOTTLE / EMPTY BOTTLE counts).
+
+static FIXED: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    vec![
+        (rx(r"(?i)^\W*(beer|empty)\s*bottles?\b"), "BEER BOTTLE"),
+        (rx(r"(?i)\bpvc"), "PVC"),
+    ]
+});
+
+/// The fixed DynaMod code for a packaging line (PVC crate, empty beer bottle).
+pub fn fixed_code(name: &str) -> Option<&'static str> {
+    FIXED.iter().find(|(re, _)| re.is_match(name)).map(|(_, code)| *code)
+}
+
+// ---------------------------------------------------------------------------
 // A barcode written (or printed) at the end of the product name
 //
 // Staff write the barcode beside each line of a receipt; OCR then glues it to
@@ -738,13 +758,15 @@ pub fn annotate(table: &mut Table, text: &str) {
     // barcodes written beside the lines, glued to the names by OCR
     let written: Vec<Option<Found>> =
         table.rows.iter().map(|r| r.get(name_col).and_then(|n| barcode_in_name(n))).collect();
-    if cat.is_none() && written.iter().all(Option::is_none) {
+    let fixed: Vec<Option<&str>> = table.rows.iter().map(|r| r.get(name_col).and_then(|n| fixed_code(n))).collect();
+    if cat.is_none() && written.iter().all(Option::is_none) && fixed.iter().all(Option::is_none) {
         return;
     }
     static PRICE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^\s*(u\.?\s*p\.?|unit\s*price|price|harga)"));
     let price_col = table.columns.iter().position(|c| PRICE.is_match(c));
     let width = table.columns.len();
-    let bc_col = match cols.get("barcode") {
+    // one barcode column: the document's own, else its handwritten one
+    let bc_col = match cols.get("barcode").or(cols.get("barcode_hw")) {
         Some(&j) => j,
         None => {
             table.columns.push("Barcode".into());
@@ -758,9 +780,14 @@ pub fn annotate(table: &mut Table, text: &str) {
             table.columns.len() - 1
         }
     };
-    for (row, found) in table.rows.iter_mut().zip(written) {
+    for ((row, found), fixed) in table.rows.iter_mut().zip(written).zip(fixed) {
         row.resize(table.columns.len().max(width), String::new());
         if row[name_col].trim().is_empty() {
+            continue;
+        }
+        if let (Some(code), true) = (fixed, row[bc_col].trim().is_empty()) {
+            row[bc_col] = code.to_string();
+            row[match_col] = format!("✓ DynaMod 固定代码 {code}");
             continue;
         }
         if let Some(f) = found {
@@ -1102,6 +1129,33 @@ mod tests {
         assert!(t.rows[0][6].starts_with('✓'), "{}", t.rows[0][6]);
         assert_eq!((t.rows[1][5].as_str(), t.rows[1][6].as_str()), ("", ""));
         TEST_STOCK.with(|t| *t.borrow_mut() = None);
+    }
+
+
+    /// Beer invoice: PVC crates and empty bottles take DynaMod's word codes;
+    /// beer in bottles keeps its handwritten barcode.
+    #[test]
+    fn packaging_codes() {
+        assert_eq!(fixed_code("BEER BOTTLE (CB/RS/SKOL/SB/LG)BEER BOTTLE"), Some("BEER BOTTLE"));
+        assert_eq!(fixed_code("BEER BOTTLE (GS/TG/HK/ANCHOR)"), Some("BEER BOTTLE"));
+        assert_eq!(fixed_code("PVC CRATEPVC CRATE"), Some("PVC"));
+        assert_eq!(fixed_code("12'S CARLSBERG (BOTTLE)12'S 皇帽(支)"), None);
+        assert_eq!(fixed_code("12'S TIGER(BOTTLE)"), None);
+        let mut t = Table {
+            columns: vec!["ITEM CODE".into(), "DESCRIPTION".into(), "Handwritten Barcode".into(), "QTY".into()],
+            rows: vec![
+                vec!["B0005".into(), "12'S CARLSBERG (BOTTLE)12'S 皇帽(支)".into(), "955605759301".into(), "5".into()],
+                vec!["B0010-1".into(), "BEER BOTTLE (CB/RS/SKOL/SB/LG)BEER BOTTLE".into(), "".into(), "60".into()],
+                vec!["B0011".into(), "PVC CRATEPVC CRATE".into(), "".into(), "5".into()],
+            ],
+            ..Default::default()
+        };
+        annotate(&mut t, "");
+        assert_eq!(t.columns.len(), 5, "codes go into the handwritten barcode column; Match added");
+        assert_eq!(t.rows[0][2], "955605759301");
+        assert_eq!(t.rows[1][2], "BEER BOTTLE");
+        assert_eq!(t.rows[2][2], "PVC");
+        assert!(t.rows[2][4].contains("PVC"));
     }
 
 }

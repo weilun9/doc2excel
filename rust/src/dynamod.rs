@@ -599,6 +599,11 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
         // Not in the user's 条码对照 and nothing handwritten: the supplier's
         // built-in catalog. A barcode found only by a similar name is a guess
         // the user must confirm (by correcting or keeping it in the table).
+        // packaging under a fixed DynaMod code (PVC crate, empty beer bottle)
+        let fixed = if barcode.is_empty() { crate::catalog::fixed_code(&r.name) } else { None };
+        if let Some(code) = fixed {
+            barcode = code.to_string();
+        }
         // a barcode written beside the line, glued to the name by OCR
         let written = if barcode.is_empty() { crate::catalog::barcode_in_name(&r.name) } else { None };
         if let Some(f) = &written {
@@ -607,7 +612,7 @@ pub fn bill_from_doc(doc: &DocIn, lk: &Lookups, location: &str) -> Bill {
                 problems.push(format!("条码 {} 是从单上写的字读出来的，请核对", f.barcode));
             }
         }
-        if let (Some(cat), true) = (cat.as_deref(), written.is_none() && system.is_empty() && r.hand.is_empty()) {
+        if let (Some(cat), true) = (cat.as_deref(), written.is_none() && fixed.is_none() && system.is_empty() && r.hand.is_empty()) {
             let unit = r.amount.filter(|_| r.qty != 0.0).map(|a| a / r.qty);
             if let Some(m) = cat.lookup(&r.name, unit) {
                 if barcode.is_empty() {
