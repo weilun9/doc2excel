@@ -188,6 +188,7 @@ fn router(st: S) -> Router {
         .route("/api/upload", post(upload_local))
         .route("/api/add-paths", post(add_paths))
         .route("/api/doc/{id}", get(get_doc).delete(delete_doc))
+        .route("/api/docs/delete", post(delete_docs))
         .route("/api/doc/{id}/page/{file}", get(page_img))
         .route("/api/doc/{id}/table", put(put_table))
         .route("/api/doc/{id}/text", put(put_text))
@@ -735,6 +736,26 @@ async fn rotate_doc(State(st): State<S>, UrlPath(id): UrlPath<String>, b: Bytes)
 
 async fn delete_doc(State(st): State<S>, UrlPath(id): UrlPath<String>) -> Response {
     Json(json!({"ok": st.store.delete(&id)})).into_response()
+}
+
+/// Bulk delete: {"ids": [...]} -> {"deleted": [...], "failed": [{"id", "error"}]}.
+async fn delete_docs(State(st): State<S>, b: Bytes) -> Response {
+    let body = body_json(&b);
+    let Some(list) = body.get("ids").and_then(Value::as_array) else {
+        return bad(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "bad_ids"}));
+    };
+    let mut ids = vec![];
+    let mut failed = vec![];
+    for v in list {
+        match v.as_str() {
+            Some(id) => ids.push(id.to_string()),
+            None => failed.push(json!({"id": v, "error": "bad_id"})),
+        }
+    }
+    let store = st.store.clone();
+    let (deleted, missing) = tokio::task::spawn_blocking(move || store.delete_many(&ids)).await.unwrap();
+    failed.extend(missing.into_iter().map(|(id, e)| json!({"id": id, "error": e})));
+    Json(json!({"ok": true, "deleted": deleted, "failed": failed})).into_response()
 }
 
 // ---------------------------------------------------------------- settings

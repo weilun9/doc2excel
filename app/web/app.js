@@ -412,7 +412,6 @@ function patchDocRow(row, d) {
   row.setAttribute("aria-selected", String(open));
   const cb = row.querySelector(".sel");
   cb.checked = selected.has(d.id);
-  cb.disabled = d.status !== "ready";
   setClass(row.querySelector(".mk"), ("mk " + docMarker(d)).trim());   // same class = the spinner keeps turning
   setText(row.querySelector(".doc-title"), d.status === "ready" || d.confirmed ? (d.title || d.name) : d.name);
   const m = docMeta(d), meta = row.querySelector(".doc-meta");
@@ -438,12 +437,13 @@ function hasIssue(d) {
 }
 function renderDocs() {
   const all = STATE.docs || [];
-  for (const id of [...selected]) if (!all.some((d) => d.id === id && d.status === "ready")) selected.delete(id);
+  for (const id of [...selected]) if (!all.some((d) => d.id === id)) selected.delete(id);
   const q = SEARCH.trim().toLowerCase();
   let docs = FILTER.startsWith("d:") ? all.filter((d) => delivered(d, FILTER.slice(2)))
     : FILTER ? all.filter((d) => stationOf(d) === FILTER) : all;
   if (FILTER_ISSUES) docs = docs.filter(hasIssue);
   if (q) docs = docs.filter((d) => matchesSearch(d, q));
+  renderDocs.visible = docs;
   const list = $("#docList");
   const shown = new Set(docs.map((d) => d.id));
   for (const [id, row] of docRows) if (!shown.has(id)) { row.remove(); docRows.delete(id); }
@@ -479,9 +479,9 @@ function renderDocs() {
   const view = `${q}|${FILTER}|${FILTER_ISSUES}`;
   if (renderDocs.view !== undefined && view !== renderDocs.view) announce(t("srShown", { n: docs.length }), "shown");
   renderDocs.view = view;
-  const ready = all.filter((d) => d.status === "ready");
-  $("#selAll").checked = ready.length > 0 && ready.every((d) => selected.has(d.id));
-  $("#selAll").disabled = !ready.length;
+  // select-all covers what the search / filter shows, in every status
+  $("#selAll").checked = docs.length > 0 && docs.every((d) => selected.has(d.id));
+  $("#selAll").disabled = !docs.length;
   $("#inboxCount").textContent = all.length ? t("docsCount", { n: all.length }) : "";
   const emptyMsg = $("#inboxEmpty");
   emptyMsg.classList.toggle("hidden", docs.length > 0);
@@ -533,18 +533,80 @@ function renderSelBar() {
   $("#selCount").textContent = t("selCount", { n });
   if (renderSelBar.n !== undefined && n !== renderSelBar.n) announce(n ? t("selCount", { n }) : t("srSelNone"), "sel");
   renderSelBar.n = n;
-  $("#btnErpAll").disabled = !STATE.erp_ready;
+  // export / DynaMod / ERP act on the ready documents only; delete takes them all
+  const ready = selectedReady().length;
+  $("#btnExport").disabled = !ready;
+  $("#btnErpAll").disabled = !STATE.erp_ready || !ready;
   $("#btnErpAll").title = STATE.erp_ready ? "" : t("erpNotSet");
-  $("#btnDm").disabled = !native();
+  $("#btnDm").disabled = !native() || !ready;
+  $("#btnDelSelText").textContent = t("delSelected", { n });
 }
+
+// Shift+click: everything shown between the last clicked row and this one
+// takes this row's new state.
+let selAnchor = null;
+function selectRange(id, on) {
+  const ids = (renderDocs.visible || []).map((d) => d.id);
+  const a = ids.indexOf(selAnchor), b = ids.indexOf(id);
+  if (a < 0 || b < 0) return false;
+  for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? selected.add(x) : selected.delete(x);
+  return true;
+}
+
+async function deleteSelected() {
+  const ids = (STATE.docs || []).filter((d) => selected.has(d.id)).map((d) => d.id);
+  if (!ids.length) return;
+  const docs = STATE.docs.filter((d) => selected.has(d.id));
+  const sent = docs.filter((d) => erpDone(d) || delivered(d, "dynamod")).length;
+  const ok = await confirmDialog({
+    title: t("confirmDeleteTitle"),
+    message: sent ? t("bulkDelAskSent", { n: ids.length, m: sent }) : t("bulkDelAsk", { n: ids.length }),
+    confirmText: t("deleteBtn"), danger: true,
+  });
+  if (!ok) return;
+  const rows = ids.map((id) => docRows.get(id)).filter(Boolean);
+  rows.forEach((r) => r.classList.add("leaving"));
+  let r;
+  try {
+    [r] = await Promise.all([
+      api("/api/docs/delete", { method: "POST", body: JSON.stringify({ ids }) }),
+      new Promise((res) => setTimeout(res, 180)),
+    ]);
+  } catch (err) {
+    rows.forEach((row) => row.classList.remove("leaving"));
+    return toast(String(err.message || err), 5000);
+  }
+  for (const id of r.deleted || []) {
+    selected.delete(id);
+    forgetReviewTime(id);
+    if (RV.doc && RV.doc.id === id) { RV.doc = null; RV.editing = false; }
+  }
+  const failed = r.failed || [];
+  for (const f of failed) docRows.get(f.id)?.classList.remove("leaving");   // stay selected
+  if (failed.length) toast(t("bulkDelPartial", { x: (r.deleted || []).length, y: failed.length }), 6000);
+  else toast(t("bulkDelDone", { n: r.deleted.length }));
+  refresh();
+}
+$("#btnDelSel").onclick = deleteSelected;
 
 $("#docList").addEventListener("click", async (e) => {
   const row = e.target.closest(".doc");
   if (!row) return;
   const id = row.dataset.id;
   if (e.target.classList.contains("sel")) {
-    e.target.checked ? selected.add(id) : selected.delete(id);
-    renderSelBar();
+    const on = e.target.checked;
+    if (!(e.shiftKey && selectRange(id, on))) on ? selected.add(id) : selected.delete(id);
+    selAnchor = id;
+    renderDocs();
+    return;
+  }
+  if (e.shiftKey && !e.target.closest("[data-act=del]")) {
+    // Shift+click on a row selects the range instead of opening it
+    const on = !selected.has(id);
+    if (!selectRange(id, on)) on ? selected.add(id) : selected.delete(id);
+    selAnchor = id;
+    getSelection()?.removeAllRanges();
+    renderDocs();
     return;
   }
   if (e.target.closest("[data-act=del]")) {
@@ -576,6 +638,11 @@ $("#docList").addEventListener("click", async (e) => {
 });
 
 $("#docList").addEventListener("keydown", (e) => {
+  if (e.key === "Delete" && selected.size && !anyModalOpen()) {
+    e.preventDefault();
+    deleteSelected();
+    return;
+  }
   const row = e.target.closest(".doc");
   if (!row || e.target !== row) return;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -592,7 +659,8 @@ $("#docList").addEventListener("keydown", (e) => {
 });
 
 $("#selAll").addEventListener("change", (e) => {
-  for (const d of STATE.docs) if (d.status === "ready") e.target.checked ? selected.add(d.id) : selected.delete(d.id);
+  for (const d of renderDocs.visible || []) e.target.checked ? selected.add(d.id) : selected.delete(d.id);
+  selAnchor = null;
   renderDocs();
 });
 
@@ -1664,7 +1732,7 @@ async function sendToErp(ids) {
   toast(msg, failed ? 9000 : 4000);
 }
 $("#btnErpAll").onclick = () => {
-  const ids = STATE.docs.filter((d) => selected.has(d.id)).map((d) => d.id);
+  const ids = selectedReady();
   if (!ids.length) return toast(t("noneSelected"));
   sendToErp(ids);
 };

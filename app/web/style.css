@@ -390,6 +390,9 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; cursor: pointer; bo
 .sel-line select option { color: var(--text); background: #fff; }
 .sel-actions { display: flex; gap: 5px; margin-top: 9px; }
 .sel-actions .btn { flex: 1; justify-content: center; padding: 6px; color: var(--text); background: rgba(255, 255, 255, .92); border-radius: calc(var(--r-dock) - 11px); }
+.sel-actions + .sel-actions { margin-top: 5px; }
+.sel-actions .btn.danger { color: #fff; background: var(--red); }
+@media (hover: hover) and (pointer: fine) { .sel-actions .btn.danger:hover:not(:disabled) { background: var(--red-press); } }
 .sel-actions .btn:hover:not(:disabled) { background: #fff; }
 .sel-actions .btn:disabled { background: rgba(255, 255, 255, .14); color: rgba(255, 255, 255, .55); opacity: 1; }
 

@@ -342,6 +342,15 @@ class AppServer:
         def delete_doc(doc_id):
             return jsonify({"ok": store.delete(doc_id)})
 
+        @app.post("/api/docs/delete")
+        @local_only
+        def delete_docs():
+            ids = (request.get_json(silent=True) or {}).get("ids")
+            if not isinstance(ids, list):
+                return jsonify({"ok": False, "error": "bad_ids"}), 400
+            deleted, failed = store.delete_many(ids)
+            return jsonify({"ok": True, "deleted": deleted, "failed": failed})
+
         @app.get("/api/settings")
         @local_only
         def get_settings():

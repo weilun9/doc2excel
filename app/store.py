@@ -188,8 +188,25 @@ class Store:
             Path(d["file"]).unlink(missing_ok=True)
         except OSError:
             pass
+        self._clear_previews(doc_id)
         self.save()
         return True
+
+    def delete_many(self, ids: list) -> tuple[list[str], list[dict]]:
+        """Delete several documents; ones still being read are dropped by the
+        worker once they are out of the inbox. Returns (deleted, failed)."""
+        deleted: list[str] = []
+        failed: list[dict] = []
+        for i in ids:
+            if not isinstance(i, str):
+                failed.append({"id": i, "error": "bad_id"})
+            elif i in deleted or any(f["id"] == i for f in failed):
+                continue
+            elif self.delete(i):
+                deleted.append(i)
+            else:
+                failed.append({"id": i, "error": "not_found"})
+        return deleted, failed
 
     def rotate(self, doc_id: str, deg: int) -> dict | None:
         """Turn the document's pages by `deg` (multiple of 90, + = clockwise)

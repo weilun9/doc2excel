@@ -401,6 +401,44 @@ try:
     check("watched folder imports and moves the file",
           found and (TMP / "watch" / "imported" / "dropped.jpg").exists() and not (TMP / "watch" / "dropped.jpg").exists())
 
+    # ---------------- bulk delete ----------------
+    inbox = TMP / "appdata" / APP_ID / "inbox"
+
+    def leftovers(i):
+        return list(inbox.glob(f"{i}*")) + list((inbox / "preview").glob(f"{i}_*"))
+
+    jpg = (ROOT / "samples" / "sample_receipt.jpg").read_bytes()
+    data, h = multipart([(f"bulk{n}.jpg", jpg, "image/jpeg") for n in range(3)])
+    st, _, body = req("POST", "/api/upload", body=data, headers={"X-D2X-Key": KEY, **h})
+    a, b, c = json.loads(body)["added"]
+    # a is still waiting or being read: cancelled and deleted
+    st, _, body = req("POST", "/api/docs/delete", headers=K, body=json.dumps({"ids": [a, "nope", a, 7]}))
+    r = json.loads(body)
+    check("bulk delete: busy doc deleted, unknown ids failed", st == 200 and r["deleted"] == [a]
+          and {"id": "nope", "error": "not_found"} in r["failed"] and {"id": 7, "error": "bad_id"} in r["failed"]
+          and len(r["failed"]) == 2, body)
+    deadline = time.time() + 240
+    while time.time() < deadline:
+        docs = {d["id"]: d for d in json.loads(req("GET", "/api/state", headers=K)[2])["docs"]}
+        if all(docs[i]["status"] in ("ready", "error") for i in (b, c)):
+            break
+        time.sleep(1)
+    req("GET", f"/api/doc/{b}/page/0.jpg?k={KEY}")  # leaves a preview image behind
+    check("bulk delete: preview image made", any((inbox / "preview").glob(f"{b}_*")))
+    check("bulk delete: cancelled doc stays gone", a not in docs and not leftovers(a), str(leftovers(a)))
+    st, _, body = req("POST", "/api/docs/delete", headers=K, body=json.dumps({"ids": [b, c]}))
+    r = json.loads(body)
+    docs = {d["id"] for d in json.loads(req("GET", "/api/state", headers=K)[2])["docs"]}
+    check("bulk delete: one request deletes them all", st == 200 and r["deleted"] == [b, c] and r["failed"] == []
+          and b not in docs and c not in docs, body)
+    check("bulk delete: files and previews removed", not leftovers(b) and not leftovers(c), str(leftovers(b) + leftovers(c)))
+    st, _, body = req("POST", "/api/docs/delete", headers=K, body=json.dumps({"ids": []}))
+    check("bulk delete: empty list", st == 200 and json.loads(body)["deleted"] == [] and json.loads(body)["failed"] == [])
+    st, _, _ = req("POST", "/api/docs/delete", headers=K, body=b"{}")
+    check("bulk delete: ids required", st == 400)
+    st, _, _ = req("POST", "/api/docs/delete", body=json.dumps({"ids": [phone_id]}))
+    check("bulk delete: key required", st == 403)
+
     st, _, body = req("GET", "/api/update/check", headers=K)
     u = json.loads(body)
     check("update check answers (dev build: never updates)", st == 200 and "current" in u

@@ -285,6 +285,37 @@ impl Store {
     }
 
     pub fn delete(&self, id: &str) -> bool {
+        let ok = self.remove_doc(id);
+        if ok {
+            self.save();
+        }
+        ok
+    }
+
+    /// Delete several documents, saving the inbox once. A document still
+    /// waiting or being read is cancelled: once it is out of the inbox the
+    /// worker skips it, or drops what it was reading.
+    /// Returns (deleted ids, [(id, reason)]).
+    pub fn delete_many(&self, ids: &[String]) -> (Vec<String>, Vec<(String, String)>) {
+        let (mut deleted, mut failed) = (vec![], vec![]);
+        for id in ids {
+            if deleted.contains(id) || failed.iter().any(|(f, _)| f == id) {
+                continue;
+            }
+            if self.remove_doc(id) {
+                deleted.push(id.clone());
+            } else {
+                failed.push((id.clone(), "not_found".to_string()));
+            }
+        }
+        if !deleted.is_empty() {
+            self.save();
+        }
+        (deleted, failed)
+    }
+
+    /// Take a document out of the inbox and remove its file and page images.
+    fn remove_doc(&self, id: &str) -> bool {
         let d = {
             let mut inner = self.inner.lock().unwrap();
             let Some(d) = inner.docs.remove(id) else { return false };
@@ -292,10 +323,20 @@ impl Store {
             d
         };
         if let Some(f) = d.get("file").and_then(Value::as_str) {
-            let _ = std::fs::remove_file(f);
+            let f = PathBuf::from(f);
+            if std::fs::remove_file(&f).is_err() && f.exists() {
+                // the worker may still have it open (Windows refuses then): try again shortly
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        if std::fs::remove_file(&f).is_ok() || !f.exists() {
+                            break;
+                        }
+                    }
+                });
+            }
         }
         self.clear_previews(id);
-        self.save();
         true
     }
 
