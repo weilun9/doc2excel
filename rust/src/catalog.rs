@@ -458,10 +458,78 @@ fn supplier_key(name: &str) -> Option<String> {
     (key.chars().count() >= 6).then_some(key)
 }
 
-/// Read a DynaMod stock export (.xlsx / .xls): every sheet, header row found
-/// by name in its first 30 rows.
-pub fn read_stock(path: &Path) -> Result<StockList, String> {
+/// The text of a CSV file as DynaMod or Excel writes it: UTF-8 (with or
+/// without BOM), UTF-16 with BOM, else the Windows code page (GBK when the
+/// Chinese descriptions decode cleanly as GBK, else Western).
+fn csv_text(bytes: &[u8]) -> String {
+    if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(bytes) {
+        return enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    if let Some(s) = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes) {
+        return s.into_owned();
+    }
+    encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0.into_owned()
+}
+
+/// Rows of a CSV text: separator found from the first lines (comma,
+/// semicolon or tab), "quoted, fields" and "" inside quotes handled, and
+/// Excel's ="0123" (text kept as text) unwrapped.
+fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    let head: String = text.lines().take(30).collect::<Vec<_>>().join("\n");
+    let sep = [',', ';', '\t'].into_iter().max_by_key(|c| head.matches(*c).count()).unwrap_or(',');
+    let unwrap = |f: String| {
+        let t = f.trim();
+        let t = t.strip_prefix("=\"").and_then(|x| x.strip_suffix('"')).unwrap_or(t);
+        t.to_string()
+    };
+    let (mut rows, mut row, mut field) = (vec![], vec![], String::new());
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    field.push('"');
+                    chars.next();
+                } else {
+                    quoted = false;
+                }
+            } else {
+                field.push(c);
+            }
+        } else if c == '"' && field.trim().is_empty() {
+            field.clear();
+            quoted = true;
+        } else if c == sep {
+            row.push(unwrap(std::mem::take(&mut field)));
+        } else if c == '\n' || c == '\r' {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            row.push(unwrap(std::mem::take(&mut field)));
+            rows.push(std::mem::take(&mut row));
+        } else {
+            field.push(c);
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(unwrap(field));
+        rows.push(row);
+    }
+    rows
+}
+
+/// The sheets of a stock export as rows of cell text.
+fn stock_sheets(path: &Path) -> Result<Vec<Vec<Vec<String>>>, String> {
     use calamine::{Data, Reader};
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ext == "csv" || ext == "txt" {
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot open: {e}"))?;
+        return Ok(vec![csv_rows(&csv_text(&bytes))]);
+    }
     let cell = |d: &Data| match d {
         // Excel keeps a barcode typed into a number cell as a float
         Data::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{f:.0}"),
@@ -470,14 +538,25 @@ pub fn read_stock(path: &Path) -> Result<StockList, String> {
         other => other.to_string().trim().to_string(),
     };
     let mut wb = calamine::open_workbook_auto(path).map_err(|e| format!("cannot open: {e}"))?;
+    let mut out = vec![];
+    for sheet in wb.sheet_names() {
+        if let Ok(range) = wb.worksheet_range(&sheet) {
+            out.push(range.rows().map(|r| r.iter().map(cell).collect()).collect());
+        }
+    }
+    Ok(out)
+}
+
+/// Read a DynaMod stock export (.xlsx / .xls / .csv): every sheet, header
+/// row found by name in its first 30 rows.
+pub fn read_stock(path: &Path) -> Result<StockList, String> {
+    let sheets = stock_sheets(path)?;
     let mut barcodes: HashMap<String, (String, String)> = HashMap::new();
     let mut ids = std::collections::HashSet::new();
     let mut by_supplier: Vec<(String, Vec<Product>)> = vec![];
     let mut all: Vec<Product> = vec![];
     let mut found_header = false;
-    for sheet in wb.sheet_names() {
-        let Ok(range) = wb.worksheet_range(&sheet) else { continue };
-        let rows: Vec<Vec<String>> = range.rows().map(|r| r.iter().map(cell).collect()).collect();
+    for rows in &sheets {
         let Some((head_at, cols)) = rows.iter().take(30).enumerate().find_map(|(i, r)| {
             let cols: Vec<Option<Col>> = r.iter().map(|h| column_kind(h)).collect();
             let has = |k| cols.contains(&Some(k));
@@ -1382,5 +1461,38 @@ mod tests {
                 && note.contains("955797950038 TEMBAKAU PUTEH 20G"), "{note}");
         assert!(!note.contains("FILLER"), "{note}");
         TEST_STOCK.with(|t| *t.borrow_mut() = None);
+    }
+
+    /// DynaMod can export the stock list as CSV: read like the Excel export,
+    /// in UTF-8 (BOM) or the Windows Chinese code page.
+    #[test]
+    fn dynamod_stock_csv() {
+        let dir = std::env::temp_dir().join(format!("d2x-stock-csv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = "Stock Listing\r\n\r\n\
+            Stock ID,Description,Bar Code,Unit Cost,Group Description\r\n\
+            11-23-002-0,\"TEMBAKAU HITAM, 20G\",955797950021,\"1,004.00\",QIN LONG (M) SDN.BHD.\r\n\
+            ,,=\"955797950038\",,\r\n\
+            955664132001,QB VANILLA CR 香草,955664132001,1.00,GARDENIA BAKERIES S/B\r\n\
+            \"Q-1\",\"SAY \"\"HI\"\"\",,2.00,NA";
+        let utf8 = dir.join("stock.csv");
+        std::fs::write(&utf8, [&b"\xEF\xBB\xBF"[..], text.as_bytes()].concat()).unwrap();
+        let gbk = dir.join("stock_gbk.csv");
+        std::fs::write(&gbk, encoding_rs::GBK.encode(text).0).unwrap();
+        for path in [&utf8, &gbk] {
+            let s = read_stock(path).unwrap();
+            assert_eq!(s.items, 2, "Q-1 has no barcode");
+            assert_eq!(s.barcodes["955797950021"], ("11-23-002-0".to_string(), "TEMBAKAU HITAM, 20G".to_string()));
+            assert_eq!(s.barcodes["955797950038"].0, "11-23-002-0", "second barcode, written =\"...\"");
+            assert_eq!(s.barcodes["955664132001"].1, "QB VANILLA CR 香草", "{path:?}");
+            assert_eq!(s.suppliers.len(), 2);
+            let cost = s.everything.products.iter().find(|p| p.barcode == "955797950021").unwrap().cost;
+            assert_eq!(cost, Some(1004.0));
+        }
+        // semicolons (some locales)
+        let semi = dir.join("semi.csv");
+        std::fs::write(&semi, "Barcode;Description\n955797950021;TEMBAKAU HITAM 20G\n").unwrap();
+        assert_eq!(read_stock(&semi).unwrap().barcodes["955797950021"].1, "TEMBAKAU HITAM 20G");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

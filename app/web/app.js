@@ -879,7 +879,8 @@ $("#dmPickWb").onclick = async () => {
   if (p) $('#settings [name="DYNAMOD_WORKBOOK"]').value = p;
 };
 $("#dmPickStock").onclick = async () => {
-  const p = await native()?.open_xlsx();
+  const n = native();
+  const p = await (n?.open_stock ? n.open_stock() : n?.open_xlsx());
   if (p) { $('#settings [name="DYNAMOD_STOCK_FILE"]').value = p; $("#dmStockInfo").textContent = t("dmStockUnsaved"); }
 };
 // What Doc2Excel read from the DynaMod barcode export (the saved setting).

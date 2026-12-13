@@ -719,6 +719,7 @@ dependencies = [
  "base64 0.22.1",
  "calamine",
  "chrono",
+ "encoding_rs",
  "image",
  "imageproc",
  "ndarray",

@@ -40,6 +40,14 @@ class Api:
             file_types=("Excel workbook (*.xlsx)",))
         return (res[0] if res else None)
 
+    def open_stock(self):
+        """Pick the DynaMod barcode export (Excel or CSV)."""
+        import webview
+        res = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, directory=str(config.DOCS_HOME),
+            file_types=("Excel or CSV (*.xlsx;*.xls;*.csv)",))
+        return (res[0] if res else None)
+
     def pick_folder(self):
         import webview
         res = self._window.create_file_dialog(webview.FileDialog.FOLDER)

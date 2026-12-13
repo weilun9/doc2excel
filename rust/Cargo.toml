@@ -14,7 +14,7 @@ path = "src/main.rs"
 # "Doc2Excel Pro" (the internal edition): adds the SmartAcc DynaMod and AI ERP
 # destinations and keeps the Pro identity (folders, lock, update channel).
 # Without it the build is the public "Doc2Excel" and carries none of that code.
-pro = ["dep:calamine", "dep:zip"]
+pro = ["dep:calamine", "dep:zip", "dep:encoding_rs"]
 
 [dependencies]
 anyhow = "1"
@@ -41,6 +41,7 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 calamine = { version = "0.31", optional = true }
+encoding_rs = { version = "0.8", optional = true }
 zip = { version = "9", optional = true, default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]

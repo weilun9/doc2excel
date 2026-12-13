@@ -26,7 +26,7 @@ const BRIDGE: &str = r#"
   });
   window.__d2xDone = (id, result) => { const r = waiting.get(id); waiting.delete(id); if (r) r(result); };
   const api = {};
-  for (const fn of ["save_dialog", "open_files", "open_xlsx", "pick_folder", "save_text", "copy_text", "open_path"]) {
+  for (const fn of ["save_dialog", "open_files", "open_xlsx", "open_stock", "pick_folder", "save_text", "copy_text", "open_path"]) {
     api[fn] = (...args) => call(fn, ...args);
   }
   window.pywebview = { api };
@@ -70,6 +70,12 @@ fn handle(win: &tao::window::Window, func: &str, args: &[Value]) -> Value {
         "open_xlsx" => dialog(win)
             .set_directory(&docs)
             .add_filter("Excel workbook", &["xlsx", "xls"])
+            .pick_file()
+            .map_or(Value::Null, |p| json!(p.to_string_lossy())),
+        // the DynaMod barcode export: Excel, or CSV straight from DynaMod
+        "open_stock" => dialog(win)
+            .set_directory(&docs)
+            .add_filter("Excel or CSV", &["xlsx", "xls", "csv"])
             .pick_file()
             .map_or(Value::Null, |p| json!(p.to_string_lossy())),
         "pick_folder" => dialog(win).pick_folder().map_or(Value::Null, |p| json!(p.to_string_lossy())),
