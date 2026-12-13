@@ -893,6 +893,7 @@ async function showStockInfo() {
     el.textContent = !s.set ? t("dmStockNone")
       : s.ok ? t("dmStockOk", { n: s.items, b: s.barcodes }) + (s.suppliers ? t("dmStockSup", { s: s.suppliers }) : "")
       : t("dmStockErr", { e: s.error });
+    if (s.learned) el.textContent += " " + t("dmLearned", { n: s.learned });
   } catch { el.textContent = ""; }
 }
 $("#dmPickOut").onclick = async () => {

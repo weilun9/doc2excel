@@ -198,7 +198,8 @@ def pro_checks(ids):
     check("generic DynaMod send: path required", st == 400 and json.loads(body)["error"] == "path_required")
 
     # ---- DynaMod barcode export (Stock Maintenance -> Excel) ----
-    check("stock export: not set", json.loads(req("GET", "/api/dynamod/stock", headers=K)[2]) == {"set": False})
+    r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
+    check("stock export: not set", r["set"] is False and r["learned"] == 0, str(r))
     from openpyxl import Workbook
     stock = TMP / "stock.xlsx"
     wb = Workbook()
@@ -210,6 +211,15 @@ def pro_checks(ids):
     req("POST", "/api/settings", headers=K, body=json.dumps({"DYNAMOD_STOCK_FILE": str(stock)}))
     r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
     check("stock export: read", r.get("ok") and r["items"] == 2 and r["barcodes"] == 2 and r["suppliers"] == 1, str(r))
+    # a confirmed table teaches its barcodes (only ones in the export)
+    t = {"title": "MIGHTY BAKERY SDN BHD", "fields": [], "columns": ["Barcode", "Product", "Qty"],
+         "rows": [["955699622233", "#MW 1PC TUNA", "2"], ["955000000000", "NOT IN DYNAMOD", "1"]]}
+    st, _, _ = req("PUT", f"/api/doc/{ids[1]}/table", headers=K, body=json.dumps({"table": t, "confirmed": True}))
+    r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
+    learned = list(TMP.rglob("learned_barcodes.json"))
+    saved = json.loads(learned[0].read_text(encoding="utf-8")) if learned else []
+    check("confirmed barcodes learned", st == 200 and r.get("learned") == 1 and len(saved) == 1
+          and saved[0]["barcode"] == "955699622233" and saved[0]["name"] == "MW1PCTUNA", str((r, saved)))
     req("POST", "/api/settings", headers=K, body=json.dumps({"DYNAMOD_STOCK_FILE": str(TMP / "gone.xlsx")}))
     r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
     check("stock export: missing file reported", r.get("set") and r.get("ok") is False and r.get("error"), str(r))

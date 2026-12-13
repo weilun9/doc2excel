@@ -677,14 +677,16 @@ pub fn stock() -> Option<Arc<StockList>> {
 /// For Settings: what was read from the DynaMod stock export.
 pub fn stock_status() -> serde_json::Value {
     use serde_json::json;
-    match stock_state() {
+    let mut v = match stock_state() {
         None => json!({"set": false}),
         Some((path, Ok(s))) => json!({
             "set": true, "ok": true, "path": path.to_string_lossy(),
             "items": s.items, "barcodes": s.barcodes.len(), "suppliers": s.suppliers.len(),
         }),
         Some((path, Err(e))) => json!({"set": true, "ok": false, "path": path.to_string_lossy(), "error": e}),
-    }
+    };
+    v["learned"] = json!(learned_count());
+    v
 }
 
 impl Catalog {
@@ -965,13 +967,149 @@ pub fn describe_found(f: &Found) -> String {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Barcodes the user confirmed
+//
+// When a table is confirmed, every line with a barcode is remembered under
+// its supplier and its name as printed (letters and digits only). A later
+// document of that supplier printing the same name gets the same barcode
+// before any searching: one map lookup per line. Kept in
+// learned_barcodes.json in the data folder; the last confirmation wins.
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Learned {
+    supplier: String,
+    name: String,
+    barcode: String,
+    desc: String,
+    count: u32,
+    at: f64,
+}
+
+#[derive(Default)]
+struct LearnedBook {
+    path: PathBuf,
+    /// "supplier key \t name key" -> entry
+    map: HashMap<String, Learned>,
+}
+
+impl LearnedBook {
+    fn load(path: PathBuf) -> LearnedBook {
+        let list: Vec<Learned> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let map = list.into_iter().map(|e| (format!("{}\t{}", e.supplier, e.name), e)).collect();
+        LearnedBook { path, map }
+    }
+
+    fn save(&self) {
+        let mut list: Vec<&Learned> = self.map.values().collect();
+        list.sort_by(|a, b| (&a.supplier, &a.name).cmp(&(&b.supplier, &b.name)));
+        let Ok(text) = serde_json::to_string_pretty(&list) else { return };
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.path.with_extension("tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.path);
+        }
+    }
+}
+
+static LEARNED: Mutex<Option<LearnedBook>> = Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LEARNED: std::cell::RefCell<LearnedBook> = std::cell::RefCell::new(LearnedBook::default());
+}
+
+fn with_learned<R>(f: impl FnOnce(&mut LearnedBook) -> R) -> R {
+    #[cfg(test)]
+    {
+        return TEST_LEARNED.with(|b| f(&mut b.borrow_mut()));
+    }
+    #[allow(unreachable_code)]
+    {
+        let mut g = LEARNED.lock().unwrap();
+        let book = g.get_or_insert_with(|| LearnedBook::load(crate::config::data_dir().join("learned_barcodes.json")));
+        f(book)
+    }
+}
+
+/// How many confirmed barcodes are remembered (for Settings).
+pub fn learned_count() -> usize {
+    with_learned(|b| b.map.len())
+}
+
+/// The name as printed, letters and digits only: "QB VANILLA CR." -> "QBVANILLACR".
+fn name_key(name: &str) -> String {
+    alnum(name)
+}
+
+fn supplier_of(src: &Sources) -> String {
+    src.supplier[0].keywords.first().cloned().unwrap_or_else(|| alnum(src.name()))
+}
+
+/// The text a document's supplier is recognised in.
+fn doc_text(table: &Table, text: &str) -> String {
+    let mut all = vec![text.to_string(), table.title.clone()];
+    all.extend(table.fields.iter().map(|f| format!("{} {}", f.key, f.value)));
+    all.join("\n")
+}
+
+/// The barcode confirmed before for this supplier's printed name, with its
+/// DynaMod description; None when there is none, or when the barcode is no
+/// longer in the DynaMod export.
+fn learned_for(src: &Sources, name: &str) -> Option<(String, String)> {
+    let key = format!("{}\t{}", supplier_of(src), name_key(name));
+    let e = with_learned(|b| b.map.get(&key).cloned())?;
+    match stock() {
+        Some(s) => s.barcodes.get(&e.barcode).map(|(_, d)| (e.barcode.clone(), d.clone())),
+        None => Some((e.barcode, e.desc)),
+    }
+}
+
+/// Remember the barcodes of a confirmed table (lines of a known supplier
+/// whose barcode cell holds a barcode; with a DynaMod export set, only
+/// barcodes that are in it: a typo is not learned). Returns how many.
+pub fn learn(table: &Table, text: &str) -> usize {
+    let Some(src) = for_text(&doc_text(table, text)) else { return 0 };
+    let cols = dynamod::classify_columns(&table.columns, &table.rows);
+    let (Some(&name_col), Some(&bc_col)) = (cols.get("name"), cols.get("barcode").or(cols.get("barcode_hw"))) else { return 0 };
+    let stock = stock();
+    let supplier = supplier_of(&src);
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let mut n = 0;
+    with_learned(|book| {
+        for row in &table.rows {
+            let name = row.get(name_col).map(|s| s.trim()).unwrap_or("");
+            let key = name_key(name);
+            let Some(code) = row.get(bc_col).and_then(|c| barcode_of(c)) else { continue };
+            if key.chars().count() < 3 {
+                continue;
+            }
+            let desc = match &stock {
+                Some(s) => match s.barcodes.get(&code) {
+                    Some((_, d)) => d.clone(),
+                    None => continue,
+                },
+                None => src.supplier.iter().flat_map(|c| &c.products).find(|p| p.barcode == code).map(|p| p.desc.clone()).unwrap_or_default(),
+            };
+            let k = format!("{supplier}\t{key}");
+            let count = book.map.get(&k).filter(|e| e.barcode == code).map_or(0, |e| e.count) + 1;
+            book.map.insert(k, Learned { supplier: supplier.clone(), name: key, barcode: code, desc, count, at });
+            n += 1;
+        }
+        if n > 0 && !book.path.as_os_str().is_empty() {
+            book.save();
+        }
+    });
+    n
+}
+
 /// After a document becomes a table: for a supplier with a catalog, fill a
 /// "Barcode" column (empty cells only) and add a "Match" column saying how
 /// each barcode was found.
 pub fn annotate(table: &mut Table, text: &str) {
-    let mut all = vec![text.to_string(), table.title.clone()];
-    all.extend(table.fields.iter().map(|f| format!("{} {}", f.key, f.value)));
-    let cat = for_text(&all.join("\n"));
+    let cat = for_text(&doc_text(table, text));
     let cols = dynamod::classify_columns(&table.columns, &table.rows);
     let Some(&name_col) = cols.get("name") else { return };
     // barcodes written beside the lines, glued to the names by OCR
@@ -1019,6 +1157,15 @@ pub fn annotate(table: &mut Table, text: &str) {
         }
         let Some(src) = cat.as_ref() else { continue };
         let name = row[name_col].trim().to_string();
+        // confirmed before for this supplier: taken first
+        if let Some((code, desc)) = learned_for(src, &name) {
+            let cell = row[bc_col].trim().to_string();
+            if cell.is_empty() || cell == code {
+                row[bc_col] = code;
+                row[match_col] = format!("✓ 以前确认过：{desc}");
+                continue;
+            }
+        }
         let price = price_col.and_then(|j| dynamod::to_num(&row[j]));
         let hit = src.lookup(&name, price);
         if row[bc_col].trim().is_empty() {
@@ -1494,5 +1641,74 @@ mod tests {
         std::fs::write(&semi, "Barcode;Description\n955797950021;TEMBAKAU HITAM 20G\n").unwrap();
         assert_eq!(read_stock(&semi).unwrap().barcodes["955797950021"].1, "TEMBAKAU HITAM 20G");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A barcode the user confirmed is used first the next time the same
+    /// supplier prints the same name; nothing else is learned.
+    #[test]
+    fn confirmed_barcodes_are_used_next_time() {
+        TEST_LEARNED.with(|b| *b.borrow_mut() = LearnedBook::default());
+        let gardenia = |codes: &[(&str, &str, &str)]| {
+            let mut s = Arc::try_unwrap(stock_of(codes)).ok().unwrap();
+            let products = s.everything.products.clone();
+            s.suppliers = vec![Arc::new(Catalog { name: "DynaMod GARDENIA BAKERIES S/B".into(), keywords: vec!["GARDENIABAKERIES".into()], products })];
+            Arc::new(s)
+        };
+        let all = [
+            ("955623111111", "955623111111", "O.C. WHITE"),
+            ("955664132001", "955664132001", "QB VANILLA CR"),
+            ("955623115007", "955623115007", "QB HAZELNUT CHOCOLATE 55G"),
+        ];
+        TEST_STOCK.with(|t| *t.borrow_mut() = Some(gardenia(&all)));
+        let bill = |rows: &[(&str, &str)]| Table {
+            title: "GARDENIA BAKERIES (KL) SDN BHD".into(),
+            columns: vec!["Barcode".into(), "Desc".into(), "Qty".into()],
+            rows: rows.iter().map(|(b, n)| vec![b.to_string(), n.to_string(), "1".into()]).collect(),
+            ..Default::default()
+        };
+        // the receipt prints a name nothing matches well; the user types the barcode
+        let mut t = bill(&[("", "QB V-CRM SPECIAL")]);
+        annotate(&mut t, "");
+        assert!(t.rows[0][3].starts_with('✗') || t.rows[0][3].starts_with('?'), "{}", t.rows[0][3]);
+        let confirmed = bill(&[("955664132001", "QB V-CRM SPECIAL"), ("955999999999", "TYPO LINE"), ("", "NO BARCODE")]);
+        assert_eq!(learn(&confirmed, ""), 1, "a barcode not in DynaMod is not learned");
+        // next receipt, same printed name (spacing and dots differ): taken at once
+        let mut t = bill(&[("", "QB V-CRM  SPECIAL.")]);
+        annotate(&mut t, "");
+        assert_eq!(t.rows[0][0], "955664132001");
+        assert_eq!(t.rows[0][3], "✓ 以前确认过：QB VANILLA CR");
+        // another supplier printing the same name learned nothing
+        let mut other = Table {
+            title: "MIGHTY BAKERY SDN BHD".into(),
+            columns: vec!["Barcode".into(), "Desc".into()],
+            rows: vec![vec!["".into(), "QB V-CRM SPECIAL".into()]],
+            ..Default::default()
+        };
+        annotate(&mut other, "");
+        assert_ne!(other.rows[0][0], "955664132001");
+        // confirmed again with another barcode: the last one wins
+        assert_eq!(learn(&bill(&[("955623115007", "QB V-CRM SPECIAL")]), ""), 1);
+        let mut t = bill(&[("", "QB V-CRM SPECIAL")]);
+        annotate(&mut t, "");
+        assert_eq!(t.rows[0][0], "955623115007");
+        // the barcode left DynaMod: not used, the line is looked up as usual
+        TEST_STOCK.with(|t| *t.borrow_mut() = Some(gardenia(&all[..2])));
+        let mut t = bill(&[("", "QB V-CRM SPECIAL")]);
+        annotate(&mut t, "");
+        assert!(!t.rows[0][3].contains("以前确认过"), "{}", t.rows[0][3]);
+        assert_eq!(learned_count(), 1);
+        // kept on disk and read back
+        let dir = std::env::temp_dir().join(format!("d2x-learned-{}", std::process::id()));
+        TEST_LEARNED.with(|b| {
+            let mut b = b.borrow_mut();
+            b.path = dir.join("learned_barcodes.json");
+            b.save();
+            let back = LearnedBook::load(b.path.clone());
+            let e = &back.map["GARDENIABAKERIES\tQBVCRMSPECIAL"];
+            assert_eq!((e.barcode.as_str(), e.desc.as_str(), e.count), ("955623115007", "QB HAZELNUT CHOCOLATE 55G", 1));
+            *b = LearnedBook::default();
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        TEST_STOCK.with(|t| *t.borrow_mut() = None);
     }
 }

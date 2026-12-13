@@ -694,7 +694,8 @@ async fn put_table(State(st): State<S>, UrlPath(id): UrlPath<String>, b: Bytes) 
     let body = body_json(&b);
     let table = body.get("table").cloned().filter(|t| !t.is_null()).unwrap_or(json!({}));
     let confirmed = body.get("confirmed").is_some_and(|c| c.as_bool().unwrap_or(false) || c.as_i64().is_some_and(|i| i != 0));
-    match st.store.update_table(&id, &table, confirmed) {
+    let store = st.store.clone();
+    match tokio::task::spawn_blocking(move || store.update_table(&id, &table, confirmed)).await.unwrap() {
         Some(t) => Json(json!({"ok": true, "table": t})).into_response(),
         None => not_found(),
     }

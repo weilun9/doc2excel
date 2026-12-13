@@ -206,13 +206,20 @@ impl Store {
 
     pub fn update_table(&self, id: &str, table: &Value, confirmed: bool) -> Option<Table> {
         let t = normalize(table);
-        {
+        #[allow(unused_variables)]
+        let text = {
             let mut inner = self.inner.lock().unwrap();
             let d = inner.docs.get_mut(id)?;
             d.insert("table".into(), t.to_value());
             d.insert("confirmed".into(), json!(confirmed));
-        }
+            d.get("text").and_then(Value::as_str).unwrap_or("").to_string()
+        };
         self.save();
+        // the barcodes the user just confirmed are used first next time
+        #[cfg(feature = "pro")]
+        if confirmed {
+            crate::catalog::learn(&t, &text);
+        }
         Some(t)
     }
 
