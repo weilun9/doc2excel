@@ -202,6 +202,7 @@ fn router(st: S) -> Router {
         .route("/api/dynamod/export", post(pro::dm_export))
         .route("/api/dynamod/from_workbook", post(pro::dm_from_workbook))
         .route("/api/dynamod/stock", get(pro::dm_stock))
+        .route("/api/dynamod/learned/clear", post(pro::dm_learned_clear))
         .route("/api/erp/ping", post(pro::erp_ping))
         .route("/api/doc/{id}/erp", post(pro::erp_send));
     let api = api.route_layer(middleware::from_fn_with_state(st.clone(), local_only));
@@ -496,6 +497,12 @@ mod pro {
     /// What was read from the DynaMod stock export (Settings).
     pub async fn dm_stock() -> Response {
         Json(tokio::task::spawn_blocking(crate::catalog::stock_status).await.unwrap()).into_response()
+    }
+
+    /// Settings: forget every confirmed barcode.
+    pub async fn dm_learned_clear() -> Response {
+        let n = tokio::task::spawn_blocking(crate::catalog::clear_learned).await.unwrap();
+        Json(json!({"ok": true, "cleared": n})).into_response()
     }
 
     pub async fn erp_ping() -> Response {

@@ -220,6 +220,12 @@ def pro_checks(ids):
     saved = json.loads(learned[0].read_text(encoding="utf-8")) if learned else []
     check("confirmed barcodes learned", st == 200 and r.get("learned") == 1 and len(saved) == 1
           and saved[0]["barcode"] == "955699622233" and saved[0]["name"] == "MW1PCTUNA", str((r, saved)))
+    st, _, body = req("POST", "/api/dynamod/learned/clear", headers=K, body=b"{}")
+    r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
+    check("learned barcodes cleared", st == 200 and json.loads(body)["cleared"] == 1 and r["learned"] == 0
+          and json.loads(learned[0].read_text(encoding="utf-8")) == [], body)
+    st, _, _ = req("POST", "/api/dynamod/learned/clear", body=b"{}")
+    check("clearing needs the key", st == 403)
     req("POST", "/api/settings", headers=K, body=json.dumps({"DYNAMOD_STOCK_FILE": str(TMP / "gone.xlsx")}))
     r = json.loads(req("GET", "/api/dynamod/stock", headers=K)[2])
     check("stock export: missing file reported", r.get("set") and r.get("ok") is False and r.get("error"), str(r))

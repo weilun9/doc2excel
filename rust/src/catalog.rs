@@ -1039,6 +1039,18 @@ pub fn learned_count() -> usize {
     with_learned(|b| b.map.len())
 }
 
+/// Forget every confirmed barcode (Settings). Returns how many there were.
+pub fn clear_learned() -> usize {
+    with_learned(|b| {
+        let n = b.map.len();
+        b.map.clear();
+        if !b.path.as_os_str().is_empty() {
+            b.save();
+        }
+        n
+    })
+}
+
 /// The name as printed, letters and digits only: "QB VANILLA CR." -> "QBVANILLACR".
 fn name_key(name: &str) -> String {
     alnum(name)
@@ -1697,6 +1709,13 @@ mod tests {
         annotate(&mut t, "");
         assert!(!t.rows[0][3].contains("以前确认过"), "{}", t.rows[0][3]);
         assert_eq!(learned_count(), 1);
+        assert_eq!(clear_learned(), 1);
+        assert_eq!(learned_count(), 0);
+        let mut t = bill(&[("", "QB V-CRM SPECIAL")]);
+        annotate(&mut t, "");
+        assert!(!t.rows[0][3].contains("以前确认过"), "{}", t.rows[0][3]);
+        TEST_STOCK.with(|t| *t.borrow_mut() = Some(gardenia(&all)));
+        assert_eq!(learn(&bill(&[("955623115007", "QB V-CRM SPECIAL")]), ""), 1);
         // kept on disk and read back
         let dir = std::env::temp_dir().join(format!("d2x-learned-{}", std::process::id()));
         TEST_LEARNED.with(|b| {

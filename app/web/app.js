@@ -893,9 +893,22 @@ async function showStockInfo() {
     el.textContent = !s.set ? t("dmStockNone")
       : s.ok ? t("dmStockOk", { n: s.items, b: s.barcodes }) + (s.suppliers ? t("dmStockSup", { s: s.suppliers }) : "")
       : t("dmStockErr", { e: s.error });
-    if (s.learned) el.textContent += " " + t("dmLearned", { n: s.learned });
-  } catch { el.textContent = ""; }
+    $("#dmLearnedLine").classList.toggle("hidden", !s.learned);
+    $("#dmLearnedText").textContent = s.learned ? t("dmLearned", { n: s.learned }) : "";
+    showStockInfo.learned = s.learned || 0;
+  } catch { el.textContent = ""; $("#dmLearnedLine").classList.add("hidden"); }
 }
+$("#dmLearnedClear").onclick = async () => {
+  const n = showStockInfo.learned || 0;
+  if (!n) return;
+  const ok = await confirmDialog({ title: t("dmLearnedClearTitle"), message: t("dmLearnedClearAsk", { n }), confirmText: t("dmLearnedClearBtn"), danger: true });
+  if (!ok) return;
+  try {
+    const r = await api("/api/dynamod/learned/clear", { method: "POST", body: "{}" });
+    toast(t("dmLearnedCleared", { n: r.cleared }));
+  } catch (e) { toast(String(e.message || e), 5000); }
+  showStockInfo();
+};
 $("#dmPickOut").onclick = async () => {
   const p = await native()?.pick_folder();
   if (p) $('#settings [name="DYNAMOD_OUT_DIR"]').value = p;
